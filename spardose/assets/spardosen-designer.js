@@ -2,7 +2,8 @@
    Namens-Spardose mit Schraubverschluss: Vorschau im Browser, STL-Dateien in der Werkstatt.
 
    Aufbau (Maße in mm, z = Tiefe, 0 = Rückseite):
-   - Korpus: Umriss = je Buchstabe die konvexe Hülle, um `border` vergrößert, unten gerade abgeschnitten.
+   - Korpus: Umriss = Buchstaben (Innenräume und enge Lücken geschlossen), überall gleichmäßig um `border`
+     vergrößert, unten auf einer Linie gerade abgeschnitten.
      Innen hohl (Wand `wall`), Rückwand mit Gewindeloch, Münzschlitz oben,
      vorne ein 45°-Dach, damit der Hohlraum ohne Stützen druckbar ist (Rückseite liegt auf dem Druckbett).
    - Buchstaben: sitzen auf der Vorderseite (z = depth … depth + relief), eigene Datei für die zweite Farbe.
@@ -68,18 +69,7 @@
     return s;
   }
 
-  /* konvexe Hülle (Andrew) */
-  function hull(pts) {
-    pts.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
-    function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
-    var lo = [], up = [], i;
-    for (i = 0; i < pts.length; i++) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pts[i]) <= 0) lo.pop(); lo.push(pts[i]); }
-    for (i = pts.length - 1; i >= 0; i--) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pts[i]) <= 0) up.pop(); up.push(pts[i]); }
-    lo.pop(); up.pop();
-    return lo.concat(up);
-  }
-
-  /* Text rastern: Buchstaben-Feld + Hüllen-Maske. Gibt Gitter in mm zurück. */
+  /* Text rastern: Buchstaben-Feld + Umriss-Feld. Gibt Gitter in mm zurück. */
   function rasterize(p, res) {
     var text = p.text, family = p.family;
     var probe = document.createElement('canvas').getContext('2d');
@@ -112,7 +102,7 @@
     var scale = 1;
     var wNow = L.right - L.left + 2 * border;
     if (wNow > MAX_W) { scale = (MAX_W - 2 * border) / (L.right - L.left); h = h * scale; border = borderFor(h); L = layout(h); }
-    var margin = border + 3;
+    var margin = border + h * 0.22 + 3;
     var desc = Math.min(L.desc, h * 0.25);
     var x0 = L.left - margin, y0 = -desc - margin;       /* mm, y nach oben; Grundlinie bei y = 0 */
     var W = L.right - L.left + 2 * margin, H = L.asc + desc + 2 * margin;
@@ -128,65 +118,63 @@
     var baseJ = (ny - 1) + y0 / res;
     function gx(mm) { return (mm - x0) / res; }
     var skew = p.slant ? Math.tan(p.slant * Math.PI / 180) : 0;
-    var hulls = [];
-    /* jeden Buchstaben einzeln: Hülle bestimmen */
-    var tmp = document.createElement('canvas'), tctx;
+    /* Buchstaben zeichnen */
     chars.forEach(function (ch, i) {
       if (ch === ' ') return;
       ctx.save();
       ctx.setTransform(1, 0, -skew, 1, gx(L.xs[i]), baseJ);
       ctx.fillText(ch, 0, 0);
       ctx.restore();
-      var m = ctx.measureText(ch);
-      var bw = Math.ceil(m.actualBoundingBoxLeft + m.actualBoundingBoxRight + skew * (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent)) + 8;
-      var bh = Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) + 8;
-      tmp.width = bw; tmp.height = bh;
-      tctx = tmp.getContext('2d', { willReadFrequently: true });
-      tctx.font = ctx.font; tctx.fillStyle = '#fff'; tctx.textBaseline = 'alphabetic';
-      var ox = m.actualBoundingBoxLeft + 4 + skew * m.actualBoundingBoxDescent, oy = m.actualBoundingBoxAscent + 4;
-      tctx.setTransform(1, 0, -skew, 1, ox, oy);
-      tctx.fillText(ch, 0, 0);
-      var d = tctx.getImageData(0, 0, bw, bh).data, pts = [];
-      for (var j = 0; j < bh; j++) {
-        var a = -1, b = -1;
-        for (var k = 0; k < bw; k++) if (d[(j * bw + k) * 4 + 3] > 100) { if (a < 0) a = k; b = k; }
-        if (a >= 0) { pts.push([a, j]); pts.push([b + 1, j]); pts.push([a, j + 1]); pts.push([b + 1, j + 1]); }
-      }
-      if (pts.length < 3) return;
-      var off = [gx(L.xs[i]) - ox, baseJ - oy];
-      hulls.push(hull(pts).map(function (q) { return [q[0] + off[0], q[1] + off[1]]; }));
     });
     var img = ctx.getImageData(0, 0, nx, ny).data;
-    /* Hüllen + Verbindungsleiste */
-    var hc = document.createElement('canvas');
-    hc.width = nx; hc.height = ny;
-    var hctx = hc.getContext('2d', { willReadFrequently: true });
-    hctx.fillStyle = '#fff';
-    hulls.forEach(function (poly) {
-      hctx.beginPath();
-      poly.forEach(function (q, k) { if (k) hctx.lineTo(q[0], q[1]); else hctx.moveTo(q[0], q[1]); });
-      hctx.closePath(); hctx.fill();
-    });
-    if (hulls.length > 1) {
-      var minX = 1e9, maxX = -1e9;
-      hulls.forEach(function (poly) {
-        var cx = 0; poly.forEach(function (q) { cx += q[0]; }); cx /= poly.length;
-        minX = Math.min(minX, cx); maxX = Math.max(maxX, cx);
-      });
-      hctx.fillRect(minX, baseJ - h * 0.55 / res, maxX - minX, h * 0.55 / res);
-    }
-    var himg = hctx.getImageData(0, 0, nx, ny).data;
     var letter = new Float32Array(nx * ny), mask = new Uint8Array(nx * ny);
     /* Felder in Modell-Orientierung speichern: Index (row r = von unten) */
     for (var j = 0; j < ny; j++) {
       var r = ny - 1 - j;
       for (var i = 0; i < nx; i++) {
-        var k2 = (j * nx + i) * 4;
-        letter[r * nx + i] = 0.5 - img[k2 + 3] / 255;
-        mask[r * nx + i] = himg[k2 + 3] > 127 ? 1 : 0;
+        var a8 = img[(j * nx + i) * 4 + 3];
+        letter[r * nx + i] = 0.5 - a8 / 255;
+        mask[r * nx + i] = a8 > 127 ? 1 : 0;
       }
     }
-    var sH = sdf(mask, nx, ny, res);
+    /* Umriss-Maske: Buchstaben, unten bis zur Grundlinie aufgefüllt (springende Schriften
+       stehen so alle auf einer Linie) und im unteren Band lückenlos verbunden. */
+    var r0 = Math.round(-y0 / res);                  /* Zeile der Grundlinie */
+    var rBand = Math.round((h * 0.35 - y0) / res);   /* Oberkante des Verbindungsbands */
+    var ii, rr;
+    for (ii = 0; ii < nx; ii++) {
+      for (rr = 0; rr <= rBand; rr++) if (mask[rr * nx + ii]) break;
+      if (rr <= rBand) for (var r2 = Math.min(rr, r0); r2 <= rr; r2++) mask[r2 * nx + ii] = 1;
+    }
+    for (rr = r0; rr <= rBand; rr++) {
+      var lo = -1, hi = -1;
+      for (ii = 0; ii < nx; ii++) if (mask[rr * nx + ii]) { if (lo < 0) lo = ii; hi = ii; }
+      for (ii = lo; ii >= 0 && ii <= hi; ii++) mask[rr * nx + ii] = 1;
+    }
+    /* Umriss = Buchstaben gleichmäßig um `border` vergrößert, dann geschlossen (Radius R):
+       füllt Innenräume, enge Lücken und Kerben zwischen den Buchstaben, rundet Innenecken. */
+    var R = h * 0.22;
+    var sL = sdf(mask, nx, ny, res), dil = new Uint8Array(nx * ny);
+    for (var k = 0; k < dil.length; k++) dil[k] = sL[k] < R + border ? 1 : 0;
+    var sD = sdf(dil, nx, ny, res), closed = new Uint8Array(nx * ny);
+    for (k = 0; k < closed.length; k++) closed[k] = sD[k] < -R ? 1 : 0;
+    /* Löcher (falls größer als R) ebenfalls füllen: alles, was nicht von außen erreichbar ist */
+    var seen = new Uint8Array(nx * ny), stack = [];
+    for (ii = 0; ii < nx; ii++) { stack.push(ii, (ny - 1) * nx + ii); }
+    for (rr = 0; rr < ny; rr++) { stack.push(rr * nx, rr * nx + nx - 1); }
+    while (stack.length) {
+      var q = stack.pop();
+      if (seen[q] || closed[q]) continue;
+      seen[q] = 1;
+      var qi = q % nx;
+      if (qi > 0) stack.push(q - 1);
+      if (qi < nx - 1) stack.push(q + 1);
+      if (q >= nx) stack.push(q - nx);
+      if (q < (ny - 1) * nx) stack.push(q + nx);
+    }
+    for (k = 0; k < closed.length; k++) if (!seen[k]) closed[k] = 1;
+    var sH = sdf(closed, nx, ny, res);
+    for (k = 0; k < sH.length; k++) sH[k] += border;   /* design() zieht border wieder ab */
     return {
       nx: nx, ny: ny, res: res, x0: x0, y0: y0, h: h, scale: scale, border: border,
       letter: letter, hullSdf: sH, yBottom: -border /* Standfläche */
