@@ -1,0 +1,96 @@
+.spar { --spar-fg: var(--color-foreground, 18, 18, 18); --spar-line: rgba(var(--spar-fg), 0.14); }
+.spar__intro { max-width: 68rem; margin: 0 auto 3.2rem; text-align: center; }
+.spar__title { margin: 0 0 1.2rem; }
+.spar__lead { color: rgba(var(--spar-fg), 0.75); }
+.spar__grid { display: grid; gap: 2.4rem; }
+@media screen and (min-width: 990px) {
+  .spar__grid { grid-template-columns: minmax(0, 1.35fr) minmax(34rem, 1fr); gap: 4rem; align-items: start; }
+  .spar__stage { position: sticky; top: 2rem; }
+}
+
+/* Vorschau */
+.spar__viewer {
+  position: relative; aspect-ratio: 4 / 3; width: 100%; border-radius: 1.6rem; overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 10%, #ffffff 0%, #e9e9ec 55%, #cfd0d6 100%);
+  border: 1px solid var(--spar-line);
+}
+.spar__viewer canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; cursor: grab; }
+.spar__viewer canvas:active { cursor: grabbing; }
+.spar__empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2rem;
+  text-align: center; padding: 2rem; pointer-events: none;
+}
+.spar__empty-word {
+  font-family: "Spar Lilita", var(--font-heading-family); font-size: clamp(4.8rem, 11vw, 10rem); line-height: 1; letter-spacing: 0.02em;
+  color: #fff; -webkit-text-stroke: 0.14em rgba(var(--spar-fg), 0.12); paint-order: stroke fill; opacity: 0.9;
+}
+.spar__empty-hint { font-size: 1.5rem; color: rgba(var(--spar-fg), 0.6); }
+.spar--has-name .spar__empty { display: none; }
+.spar__stage-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.2rem; font-size: 1.3rem; color: rgba(var(--spar-fg), 0.65); }
+.spar:not(.spar--has-name) .spar__stage-tip { visibility: hidden; }
+.spar__size { font-weight: 600; color: rgb(var(--spar-fg)); }
+
+/* Einstellungen */
+.spar__panel { display: flex; flex-direction: column; gap: 1.6rem; }
+.spar__step { margin: 0; padding: 1.8rem 2rem 2rem; border: 1px solid var(--spar-line); border-radius: 1.2rem; min-width: 0; }
+.spar__step-title { display: flex; align-items: center; gap: 1rem; padding: 0 0.6rem; margin-left: -0.6rem; font-weight: 600; font-size: 1.6rem; }
+.spar__step-title span {
+  display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+  background: rgb(var(--spar-fg)); color: rgb(var(--color-background, 255, 255, 255)); font-size: 1.3rem;
+}
+.spar__hint { margin: 0.8rem 0 0; font-size: 1.3rem; color: rgba(var(--spar-fg), 0.65); }
+.spar__hint:empty { display: none; }
+.spar__name {
+  width: 100%; box-sizing: border-box; margin-top: 0.4rem; padding: 1.2rem 1.4rem; font: inherit; font-size: 2.2rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid rgba(var(--spar-fg), 0.35); border-radius: 0.8rem;
+  background: rgb(var(--color-background, 255, 255, 255)); color: rgb(var(--spar-fg));
+}
+.spar__name:focus-visible { outline: 2px solid rgb(var(--spar-fg)); outline-offset: 2px; }
+
+.spar__fonts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; margin-top: 0.4rem; }
+.spar__font {
+  padding: 1rem 0.6rem; font-size: 1.8rem; line-height: 1.1; border: 1px solid var(--spar-line); border-radius: 0.8rem;
+  background: transparent; color: rgb(var(--spar-fg)); cursor: pointer; text-transform: uppercase; letter-spacing: 0.03em;
+}
+.spar__font--slant { font-style: italic; }
+.spar__font[aria-pressed="true"], .spar__option[aria-pressed="true"] { border-color: rgb(var(--spar-fg)); box-shadow: inset 0 0 0 1px rgb(var(--spar-fg)); }
+.spar__font:focus-visible, .spar__option:focus-visible, .spar__swatch:focus-visible { outline: 2px solid rgb(var(--spar-fg)); outline-offset: 2px; }
+
+.spar__range { margin-top: 1.4rem; }
+.spar__range label { display: block; font-size: 1.4rem; margin-bottom: 0.4rem; }
+.spar__range input[type="range"] { width: 100%; accent-color: rgb(var(--spar-fg)); }
+
+.spar__color-label { margin: 0.6rem 0 0.8rem; font-size: 1.4rem; }
+.spar__swatches { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-bottom: 0.8rem; }
+.spar__swatch {
+  width: 3.6rem; height: 3.6rem; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.18); background: var(--c); cursor: pointer; padding: 0;
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.12);
+}
+.spar__swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px rgb(var(--color-background, 255, 255, 255)), 0 0 0 4px rgb(var(--spar-fg)); }
+
+.spar__options { display: grid; gap: 0.8rem; margin-top: 0.4rem; }
+.spar__options--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.spar__options--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.spar__option {
+  display: flex; flex-direction: column; align-items: center; gap: 0.2rem; padding: 1.2rem 0.8rem; font: inherit; font-size: 1.4rem;
+  border: 1px solid var(--spar-line); border-radius: 0.8rem; background: transparent; color: rgb(var(--spar-fg)); cursor: pointer; text-align: center;
+}
+.spar__option small { font-size: 1.2rem; color: rgba(var(--spar-fg), 0.65); }
+.spar__option--row { flex-direction: row; justify-content: space-between; text-align: left; }
+.spar__option--row > span:first-child { display: flex; flex-direction: column; }
+.spar__option-price { font-weight: 600; }
+
+.spar__buy { display: flex; flex-direction: column; gap: 1rem; padding-top: 0.4rem; }
+.spar__total { display: flex; justify-content: flex-end; }
+.spar__price { font-size: 2.4rem; font-weight: 700; }
+.spar__add { width: 100%; }
+.spar__msg { margin: 0; font-size: 1.4rem; min-height: 1.4em; }
+.spar__msg--error { color: #b3261e; }
+.spar__note { font-size: 1.3rem; color: rgba(var(--spar-fg), 0.7); }
+
+.spar__werkstatt { border: 1px dashed rgba(var(--spar-fg), 0.4); border-radius: 1.2rem; padding: 1.6rem; display: flex; flex-direction: column; gap: 0.8rem; }
+.spar__werkstatt-title { margin: 0; font-weight: 700; }
+.spar__werkstatt-hint { margin: 0; font-size: 1.3rem; color: rgba(var(--spar-fg), 0.7); }
+.spar__werkstatt textarea { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 1.3rem; padding: 0.8rem; }
+.spar__werkstatt-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+.spar__werkstatt-actions .button { min-width: 0; flex: 1 1 auto; }

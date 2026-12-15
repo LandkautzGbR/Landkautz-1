@@ -1,0 +1,197 @@
+{{ 'spardosen-designer.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'spardosen-designer.js' | asset_url }}" defer="defer"></script>
+
+{%- assign spar_product = section.settings.product -%}
+{%- capture spar_fonts -%}
+  [
+    {"id": "lilita", "label": "Klassisch", "family": "Spar Lilita", "url": {{ 'spardose-lilitaone.ttf' | file_url | json }}},
+    {"id": "superheld", "label": "Superheld", "family": "Spar Luckiest", "slant": 9, "url": {{ 'spardose-luckiestguy.ttf' | file_url | json }}},
+    {"id": "comic", "label": "Comic", "family": "Spar Luckiest", "url": {{ 'spardose-luckiestguy.ttf' | file_url | json }}},
+    {"id": "titan", "label": "Rund", "family": "Spar Titan", "url": {{ 'spardose-titanone.ttf' | file_url | json }}},
+    {"id": "fredoka", "label": "Verspielt", "family": "Spar Fredoka", "url": {{ 'spardose-fredoka.ttf' | file_url | json }}},
+    {"id": "bowlby", "label": "Kräftig", "family": "Spar Bowlby", "url": {{ 'spardose-bowlbyone.ttf' | file_url | json }}}
+  ]
+{%- endcapture -%}
+
+<div class="spar color-{{ section.settings.color_scheme }} gradient section-{{ section.id }}-padding" data-spar>
+  <script type="application/json" data-spar-config>
+    {
+      "currency": {{ cart.currency.iso_code | json }},
+      "fonts": {{ spar_fonts }},
+      "colors": [
+        {%- for block in section.blocks -%}
+          {"name": {{ block.settings.name | json }}, "hex": {{ block.settings.color | json }}}{% unless forloop.last %},{% endunless %}
+        {%- endfor -%}
+      ],
+      "variants": [
+        {%- for v in spar_product.variants -%}
+          {"id": {{ v.id }}, "price": {{ v.price }}, "available": {{ v.available | json }}, "options": {{ v.options | json }}}{% unless forloop.last %},{% endunless %}
+        {%- endfor -%}
+      ]
+    }
+  </script>
+
+  <div class="page-width">
+    <div class="spar__intro">
+      {%- if section.settings.heading != blank -%}
+        <h1 class="spar__title {{ section.settings.heading_size }}">{{ section.settings.heading | escape }}</h1>
+      {%- endif -%}
+      {%- if section.settings.text != blank -%}
+        <div class="spar__lead rte">{{ section.settings.text }}</div>
+      {%- endif -%}
+    </div>
+
+    {%- if spar_product == blank -%}
+      <p class="spar__msg spar__msg--error">Bitte wähle im Theme-Editor das Spardosen-Produkt für diesen Abschnitt aus.</p>
+    {%- endif -%}
+
+    <div class="spar__grid">
+      <div class="spar__stage">
+        <div class="spar__viewer" data-spar-viewer>
+          <div class="spar__empty" aria-hidden="true">
+            <span class="spar__empty-word">{{ section.settings.placeholder_name | escape }}</span>
+            <span class="spar__empty-hint">{{ section.settings.empty_hint | escape }}</span>
+          </div>
+        </div>
+        <div class="spar__stage-bar">
+          <span class="spar__stage-tip">Ziehen zum Drehen · Scrollen zum Zoomen</span>
+          <span class="spar__size" data-spar-size-out></span>
+        </div>
+      </div>
+
+      <div class="spar__panel">
+        <fieldset class="spar__step">
+          <legend class="spar__step-title"><span>1</span> Name</legend>
+          <label class="visually-hidden" for="spar-name-{{ section.id }}">Name für die Spardose</label>
+          <input id="spar-name-{{ section.id }}" class="spar__name" type="text" autocomplete="off" spellcheck="false" placeholder="{{ section.settings.placeholder_name | escape }}" data-spar-name>
+          <p class="spar__hint">Bis zu 12 Zeichen – Buchstaben, Zahlen und Leerzeichen.</p>
+        </fieldset>
+
+        <fieldset class="spar__step">
+          <legend class="spar__step-title"><span>2</span> Schrift</legend>
+          <div class="spar__fonts">
+            <button type="button" class="spar__font" data-spar-font="lilita" aria-pressed="true">Klassisch</button>
+            <button type="button" class="spar__font spar__font--slant" data-spar-font="superheld" aria-pressed="false">Superheld</button>
+            <button type="button" class="spar__font" data-spar-font="comic" aria-pressed="false">Comic</button>
+            <button type="button" class="spar__font" data-spar-font="titan" aria-pressed="false">Rund</button>
+            <button type="button" class="spar__font" data-spar-font="fredoka" aria-pressed="false">Verspielt</button>
+            <button type="button" class="spar__font" data-spar-font="bowlby" aria-pressed="false">Kräftig</button>
+          </div>
+          <div class="spar__range">
+            <label for="spar-tr-{{ section.id }}">Buchstabenabstand</label>
+            <input id="spar-tr-{{ section.id }}" type="range" min="-0.15" max="0.08" step="0.01" value="-0.04" data-spar-tracking>
+          </div>
+        </fieldset>
+
+        <fieldset class="spar__step">
+          <legend class="spar__step-title"><span>3</span> Farben</legend>
+          <p class="spar__color-label">Hauptfarbe: <strong data-spar-colorname="main">{{ section.blocks[0].settings.name | escape }}</strong></p>
+          <div class="spar__swatches">
+            {%- for block in section.blocks -%}
+              <button type="button" class="spar__swatch" style="--c: {{ block.settings.color }}" data-spar-main="{{ block.settings.name | escape }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}" aria-label="Hauptfarbe {{ block.settings.name | escape }}" title="{{ block.settings.name | escape }}" {{ block.shopify_attributes }}></button>
+            {%- endfor -%}
+          </div>
+          <p class="spar__color-label">Buchstaben: <strong data-spar-colorname="second">{{ section.blocks[1].settings.name | escape }}</strong></p>
+          <div class="spar__swatches">
+            {%- for block in section.blocks -%}
+              <button type="button" class="spar__swatch" style="--c: {{ block.settings.color }}" data-spar-second="{{ block.settings.name | escape }}" aria-pressed="{% if forloop.index == 2 %}true{% else %}false{% endif %}" aria-label="Buchstabenfarbe {{ block.settings.name | escape }}" title="{{ block.settings.name | escape }}"></button>
+            {%- endfor -%}
+          </div>
+        </fieldset>
+
+        <fieldset class="spar__step">
+          <legend class="spar__step-title"><span>4</span> Größe</legend>
+          <div class="spar__options spar__options--3">
+            <button type="button" class="spar__option" data-spar-size="Klein" aria-pressed="false"><strong>Klein</strong><small>4,5 cm Schrift</small><span class="spar__option-price" data-spar-size-price="Klein"></span></button>
+            <button type="button" class="spar__option" data-spar-size="Mittel" aria-pressed="true"><strong>Mittel</strong><small>6 cm Schrift</small><span class="spar__option-price" data-spar-size-price="Mittel"></span></button>
+            <button type="button" class="spar__option" data-spar-size="Groß" aria-pressed="false"><strong>Groß</strong><small>7,5 cm Schrift</small><span class="spar__option-price" data-spar-size-price="Groß"></span></button>
+          </div>
+          <p class="spar__hint" data-spar-fit></p>
+        </fieldset>
+
+        <fieldset class="spar__step">
+          <legend class="spar__step-title"><span>5</span> Ausführung</legend>
+          <div class="spar__options spar__options--2">
+            <button type="button" class="spar__option spar__option--row" data-spar-ausf="Gedruckt" aria-pressed="true">
+              <span><strong>Gedruckt</strong><small>Wir drucken &amp; versenden</small></span>
+              <span class="spar__option-price" data-spar-ausf-price="Gedruckt"></span>
+            </button>
+            <button type="button" class="spar__option spar__option--row" data-spar-ausf="STL-Datei" aria-pressed="false">
+              <span><strong>STL-Dateien</strong><small>Zum Selbstdrucken</small></span>
+              <span class="spar__option-price" data-spar-ausf-price="STL-Datei"></span>
+            </button>
+          </div>
+        </fieldset>
+
+        <div class="spar__buy">
+          <div class="spar__total"><span class="spar__price price" data-spar-price></span></div>
+          <button type="button" class="button button--primary spar__add" data-spar-add disabled>
+            <span>{{ section.settings.button_label | escape }}</span>
+          </button>
+          <p class="spar__msg" data-spar-msg role="status" aria-live="polite"></p>
+          {%- if section.settings.note != blank -%}
+            <div class="spar__note rte">{{ section.settings.note }}</div>
+          {%- endif -%}
+        </div>
+
+        {%- if request.design_mode or customer.tags contains 'werkstatt' -%}
+          <div class="spar__werkstatt" data-spar-werkstatt>
+            <p class="spar__werkstatt-title">Werkstatt (nur für dich sichtbar)</p>
+            <p class="spar__werkstatt-hint">Design-Code aus der Bestellung einfügen, übernehmen und die drei STL-Dateien (Korpus, Buchstaben, Deckel) herunterladen.</p>
+            <textarea rows="2" data-spar-code placeholder="Design-Code aus der Bestellung"></textarea>
+            <div class="spar__werkstatt-actions">
+              <button type="button" class="button button--secondary" data-spar-code-load>Code übernehmen</button>
+              <button type="button" class="button button--secondary" data-spar-code-show>Code anzeigen</button>
+              <button type="button" class="button button--primary" data-spar-download>STL herunterladen</button>
+            </div>
+          </div>
+        {%- endif -%}
+      </div>
+    </div>
+  </div>
+</div>
+
+{%- style -%}
+  .section-{{ section.id }}-padding {
+    padding-top: {{ section.settings.padding_top | times: 0.75 | round: 0 }}px;
+    padding-bottom: {{ section.settings.padding_bottom | times: 0.75 | round: 0 }}px;
+  }
+  @media screen and (min-width: 750px) {
+    .section-{{ section.id }}-padding {
+      padding-top: {{ section.settings.padding_top }}px;
+      padding-bottom: {{ section.settings.padding_bottom }}px;
+    }
+  }
+{%- endstyle -%}
+
+{% schema %}
+{
+  "name": "Spardosen-Designer",
+  "tag": "section",
+  "class": "section",
+  "settings": [
+    { "type": "product", "id": "product", "label": "Spardosen-Produkt", "info": "Varianten mit den Optionen Ausführung (Gedruckt / STL-Datei) und Größe (Klein / Mittel / Groß)" },
+    { "type": "text", "id": "heading", "label": "Überschrift", "default": "Deine Spardose mit Namen" },
+    { "type": "select", "id": "heading_size", "label": "Größe der Überschrift", "default": "h1", "options": [ { "value": "h2", "label": "Klein" }, { "value": "h1", "label": "Mittel" }, { "value": "h0", "label": "Groß" } ] },
+    { "type": "richtext", "id": "text", "label": "Einleitung", "default": "<p>Name eingeben, Schrift und Farben wählen – und sofort in 3D sehen, wie deine Spardose aussieht. Mit Münzschlitz oben und Schraubdeckel hinten zum Leeren.</p>" },
+    { "type": "text", "id": "placeholder_name", "label": "Beispielname", "default": "LENA" },
+    { "type": "text", "id": "empty_hint", "label": "Hinweis in der leeren Vorschau", "default": "Gib rechts einen Namen ein" },
+    { "type": "text", "id": "button_label", "label": "Button-Text", "default": "In den Warenkorb" },
+    { "type": "richtext", "id": "note", "label": "Hinweis unter dem Button", "default": "<p>Jede Spardose wird einzeln für dich im 3D-Druck gefertigt. STL-Dateien erhältst du nach dem Kauf per E-Mail.</p>" },
+    { "type": "select", "id": "color_scheme", "label": "Farbschema", "default": "background-1", "options": [ { "value": "background-1", "label": "Hintergrund 1" }, { "value": "background-2", "label": "Hintergrund 2" }, { "value": "accent-1", "label": "Akzent 1" }, { "value": "accent-2", "label": "Akzent 2" }, { "value": "inverse", "label": "Invertiert" } ] },
+    { "type": "range", "id": "padding_top", "min": 0, "max": 100, "step": 4, "unit": "px", "label": "Abstand oben", "default": 36 },
+    { "type": "range", "id": "padding_bottom", "min": 0, "max": 100, "step": 4, "unit": "px", "label": "Abstand unten", "default": 52 }
+  ],
+  "blocks": [
+    {
+      "type": "farbe",
+      "name": "Filamentfarbe",
+      "settings": [
+        { "type": "text", "id": "name", "label": "Name", "default": "Weiß" },
+        { "type": "color", "id": "color", "label": "Farbe", "default": "#f4f3ef" }
+      ]
+    }
+  ],
+  "presets": [ { "name": "Spardosen-Designer" } ]
+}
+{% endschema %}

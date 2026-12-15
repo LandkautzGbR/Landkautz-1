@@ -1,0 +1,24 @@
+{
+  "sections": {
+    "main": {
+      "type": "spardosen-designer",
+      "blocks": {
+        "farbe-pink": { "type": "farbe", "settings": { "name": "Pink", "color": "#ff3d8b" } },
+        "farbe-weiss": { "type": "farbe", "settings": { "name": "Weiß", "color": "#f4f3ef" } },
+        "farbe-lila": { "type": "farbe", "settings": { "name": "Lila", "color": "#8e3fd0" } },
+        "farbe-hellblau": { "type": "farbe", "settings": { "name": "Hellblau", "color": "#8cc8f0" } },
+        "farbe-dunkelblau": { "type": "farbe", "settings": { "name": "Dunkelblau", "color": "#1d3e7a" } },
+        "farbe-schwarz": { "type": "farbe", "settings": { "name": "Schwarz", "color": "#222222" } },
+        "farbe-rot": { "type": "farbe", "settings": { "name": "Rot", "color": "#d8312b" } },
+        "farbe-gelb": { "type": "farbe", "settings": { "name": "Gelb", "color": "#ffd23f" } },
+        "farbe-gruen": { "type": "farbe", "settings": { "name": "Grün", "color": "#3fae5a" } },
+        "farbe-orange": { "type": "farbe", "settings": { "name": "Orange", "color": "#ff8a1f" } }
+      },
+      "block_order": ["farbe-pink", "farbe-weiss", "farbe-lila", "farbe-hellblau", "farbe-dunkelblau", "farbe-schwarz", "farbe-rot", "farbe-gelb", "farbe-gruen", "farbe-orange"],
+      "settings": {
+        "product": "spardose-mit-namen"
+      }
+    }
+  },
+  "order": ["main"]
+}
