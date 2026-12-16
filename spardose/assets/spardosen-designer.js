@@ -25,6 +25,7 @@
   var SLOT_W = 3.6, SLOT_L = 30;   /* Münzschlitz: passt für 2 € (25,75 × 2,2 mm) */
   var PITCH = 3, THREAD_H = 1.0, CLEAR = 0.45, TUBE_T = 2.0, TUBE_L = 9, CAP_HEAD = 3, CAP_RIM = 3.5;
   var ROOF_STEP = 0.6;     /* Dach in Stufen von 0,6 mm (45°) */
+  var BLUR_MM = 0.6;       /* Glättung der Außenkontur */
   var OVERLAP = 0.03;      /* Schichten überlappen leicht: jede ist eine eigene geschlossene Hülle */
 
   function borderFor(h) { return Math.max(2.5, Math.min(5, h * 0.065)); }
@@ -67,6 +68,31 @@
     var dOut = edt(mask, nx, ny, 1), dIn = edt(mask, nx, ny, 0), s = new Float32Array(nx * ny);
     for (var k = 0; k < s.length; k++) s[k] = (mask[k] ? 0.5 - dIn[k] : dOut[k] - 0.5) * res;
     return s;
+  }
+
+  /* Gauß-Weichzeichner (separierbar) für Distanzfelder */
+  function blur(f, nx, ny, sigma) {
+    if (sigma < 0.5) return f;
+    var r = Math.ceil(sigma * 3), w = [], ws = 0, i, j, t;
+    for (t = -r; t <= r; t++) { var v = Math.exp(-t * t / (2 * sigma * sigma)); w.push(v); ws += v; }
+    for (t = 0; t < w.length; t++) w[t] /= ws;
+    var tmp = new Float32Array(nx * ny), out = new Float32Array(nx * ny);
+    for (j = 0; j < ny; j++) {
+      var row = j * nx;
+      for (i = 0; i < nx; i++) {
+        var acc = 0;
+        for (t = -r; t <= r; t++) { var ii = i + t; ii = ii < 0 ? 0 : ii >= nx ? nx - 1 : ii; acc += w[t + r] * f[row + ii]; }
+        tmp[row + i] = acc;
+      }
+    }
+    for (j = 0; j < ny; j++) {
+      for (i = 0; i < nx; i++) {
+        var acc2 = 0;
+        for (t = -r; t <= r; t++) { var jj = j + t; jj = jj < 0 ? 0 : jj >= ny ? ny - 1 : jj; acc2 += w[t + r] * tmp[jj * nx + i]; }
+        out[j * nx + i] = acc2;
+      }
+    }
+    return out;
   }
 
   /* Text rastern: Buchstaben-Feld + Umriss-Feld. Gibt Gitter in mm zurück. */
@@ -156,6 +182,7 @@
     var R = h * 0.22;
     var sL = sdf(mask, nx, ny, res), dil = new Uint8Array(nx * ny);
     for (var k = 0; k < dil.length; k++) dil[k] = sL[k] < R + border ? 1 : 0;
+    /* glattes Feld (Abstand R innerhalb der Dilatation): keine Pixeltreppen an der Außenwand */
     var sD = sdf(dil, nx, ny, res), closed = new Uint8Array(nx * ny);
     for (k = 0; k < closed.length; k++) closed[k] = sD[k] < -R ? 1 : 0;
     /* Löcher (falls größer als R) ebenfalls füllen: alles, was nicht von außen erreichbar ist */
@@ -172,9 +199,11 @@
       if (q >= nx) stack.push(q - nx);
       if (q < (ny - 1) * nx) stack.push(q + nx);
     }
-    for (k = 0; k < closed.length; k++) if (!seen[k]) closed[k] = 1;
-    var sH = sdf(closed, nx, ny, res);
-    for (k = 0; k < sH.length; k++) sH[k] += border;   /* design() zieht border wieder ab */
+    var sH = new Float32Array(nx * ny);
+    for (k = 0; k < sH.length; k++) {
+      sH[k] = sD[k] + R + border;                      /* design() zieht border wieder ab */
+      if (!seen[k]) sH[k] = Math.min(sH[k], border - 1);
+    }
     return {
       nx: nx, ny: ny, res: res, x0: x0, y0: y0, h: h, scale: scale, border: border,
       letter: letter, hullSdf: sH, yBottom: -border /* Standfläche */
@@ -241,9 +270,25 @@
         var n = next.get(cur); next.delete(cur); cur = n;
         if (cur === start) break;
       }
-      if (loop.length >= 3) loops.push(simplifyTol ? simplify(loop, simplifyTol) : loop);
+      if (loop.length >= 3) loops.push(simplifyTol ? simplify(smooth(loop, 12), simplifyTol) : loop);
     });
     return group(loops.filter(function (l) { return l.length >= 3 && Math.abs(area(l)) > 0.05; }));
+  }
+  /* Taubin-Glättung geschlossener Linien: entfernt das Pixelrauschen (sonst feine Rillen in der Wand),
+     ohne die Form schrumpfen zu lassen */
+  function smooth(l, it) {
+    var n = l.length;
+    if (n < 8) return l;
+    var a = l.map(function (p) { return [p[0], p[1]]; }), b = new Array(n), k, i;
+    for (k = 0; k < it * 2; k++) {
+      var lam = k % 2 ? -0.53 : 0.5;
+      for (i = 0; i < n; i++) {
+        var p = a[(i + n - 1) % n], q = a[(i + 1) % n], c = a[i];
+        b[i] = [c[0] + lam * ((p[0] + q[0]) / 2 - c[0]), c[1] + lam * ((p[1] + q[1]) / 2 - c[1])];
+      }
+      var t = a; a = b; b = t;
+    }
+    return a;
   }
   function area(l) {
     var a = 0;
@@ -374,6 +419,8 @@
       var y = g.y0 + j * res;
       for (i = 0; i < nx; i++) { k = j * nx + i; fB[k] = Math.max(sH[k] - b, yb - y); }
     }
+    /* Feld weichzeichnen: glatte Außenwand ohne Pixel-Welligkeit (Rillen) */
+    fB = blur(fB, nx, ny, BLUR_MM / res);
     /* Hohlraum: Abstand zum fertigen Außenumriss -> überall gleich starke Wand; e = Wand + Dach-Abtrag */
     var maskB = new Uint8Array(N);
     for (k = 0; k < N; k++) maskB[k] = fB[k] < 0 ? 1 : 0;
@@ -438,7 +485,106 @@
     return { minX: minX, maxX: maxX, minY: minY, maxY: maxY, w: Math.round(maxX - minX), h: Math.round(maxY - minY), d: Math.round(m.depth + RELIEF) };
   }
 
-  /* Korpus als Dreiecke (für STL) */
+  /* z-Ebenen der Schichten (Rückwand, Dach-Stufen, Münzschlitz) */
+  function zLevels(m) {
+    var zs = [BACK, m.zRoof, m.depth];
+    if (m.slot) zs.push(m.slot.z0, m.slot.z1);
+    for (var z = m.zRoof + ROOF_STEP; z < m.depth - 1e-6; z += ROOF_STEP) zs.push(z);
+    zs = zs.filter(function (z) { return z >= BACK && z <= m.depth; }).sort(function (a, b) { return a - b; });
+    var uniq = [];
+    zs.forEach(function (z) { if (!uniq.length || z - uniq[uniq.length - 1] > 1e-4) uniq.push(z); });
+    return uniq;
+  }
+  /* Gewinderohr (Innengewinde) */
+  function tubeTris(m, T) {
+    if (!m.cap) return T;
+    var R = m.cap.R, zsT = threadZs(TUBE_L), Ro = R + CLEAR + TUBE_T;
+    revolve(m.cap.x, m.cap.y, 120, function (th) {
+      var loop = zsT.map(function (z) {
+        var r = R - THREAD_H + CLEAR + THREAD_H * threadP(z / PITCH - th / (2 * Math.PI));
+        r = Math.max(r, R + CLEAR + 0.4 - z); /* Einführfase */
+        return [r, z];
+      });
+      loop.push([Ro, TUBE_L], [Ro, 0]);
+      return loop;
+    }, T);
+    return T;
+  }
+
+  /* Korpus als ein einziger geschlossener Körper: glatte Außenwand ohne Schichtnähte.
+     Exakte Boolesche Operationen mit manifold-3d (WASM, wird nur für den STL-Export geladen). */
+  var MANIFOLD_URL = 'https://unpkg.com/manifold-3d@3.5.5/manifold.js';
+  var manifoldP = null;
+  function loadManifold() {
+    if (!manifoldP) {
+      manifoldP = import(MANIFOLD_URL).then(function (mod) { return mod.default(); }).then(function (w) { w.setup(); return w; });
+      manifoldP.catch(function () { manifoldP = null; });
+    }
+    return manifoldP;
+  }
+  function polys(shapes) {
+    var out = [];
+    shapes.forEach(function (s) { out.push(s.outer); s.holes.forEach(function (h) { out.push(h); }); });
+    return out;
+  }
+  function bodySolid(m, W) {
+    var CS = W.CrossSection, MF = W.Manifold, trash = [];
+    function keep(x) { trash.push(x); return x; }
+    try {
+      var g = m.g, tol = 0.02, uniq = zLevels(m), cuts = [], k;
+      var solid = keep(keep(new CS(polys(contours(m.fB, g, tol)), 'Positive')).extrude(m.depth));
+      /* Hohlraum, Stufe für Stufe (überlappend) */
+      for (var s = 0; s < uniq.length - 1; s++) {
+        var za = uniq[s], zb = uniq[s + 1];
+        var e = WALL + Math.max(0, zb - m.zRoof) * 1.0;
+        if (e > m.rMax + WALL - 0.05 && zb > m.zRoof) break;
+        var sh = contours(m.cavity(e), g, tol);
+        if (!sh.length) break;
+        cuts.push(keep(keep(new CS(polys(sh), 'Positive')).extrude(zb - za + 0.02).translate([0, 0, za])));
+      }
+      /* Münzschlitz */
+      if (m.slot) {
+        var top = g.y0 + g.ny * g.res + 5;
+        cuts.push(keep(MF.cube([SLOT_W, top - m.slot.y0, m.slot.z1 - m.slot.z0]).translate([m.slot.x - SLOT_W / 2, m.slot.y0, m.slot.z0])));
+      }
+      /* Gewindeloch in der Rückwand */
+      if (m.cap) {
+        /* etwas größer als das Gewinde: das Rohr füllt den Ring, keine deckungsgleichen Flächen */
+        var hr = m.cap.R + CLEAR + 0.8;
+        cuts.push(keep(MF.cylinder(BACK + 0.4, hr, hr, 120).translate([m.cap.x, m.cap.y, -0.2])));
+      }
+      var body = cuts.length ? keep(solid.subtract(keep(MF.union(cuts)))) : solid;
+      var extra = null;
+      if (m.cap) {
+        var Tt = tubeTris(m, new Tris()), nv = Tt.a.length / 3, idx = new Uint32Array(nv);
+        for (k = 0; k < nv; k++) idx[k] = k;
+        try {
+          var mesh = new W.Mesh({ numProp: 3, vertProperties: new Float32Array(Tt.a), triVerts: idx });
+          mesh.merge();
+          body = keep(MF.union(body, keep(new MF(mesh))));
+        } catch (err) { extra = Tt; }
+      }
+      var out = body.getMesh(), T = new Tris(), vp = out.vertProperties, np = out.numProp, tv = out.triVerts;
+      for (k = 0; k < tv.length; k += 3) {
+        var a = tv[k] * np, b = tv[k + 1] * np, c = tv[k + 2] * np;
+        var ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2];
+        var wx = vp[c] - vp[a], wy = vp[c + 1] - vp[a + 1], wz = vp[c + 2] - vp[a + 2];
+        var cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+        if (cx * cx + cy * cy + cz * cz < 1e-12) continue;   /* entartete Dreiecke weglassen */
+        T.a.push(vp[a], vp[a + 1], vp[a + 2], vp[b], vp[b + 1], vp[b + 2], vp[c], vp[c + 1], vp[c + 2]);
+      }
+      if (extra) T.a = T.a.concat(extra.a);
+      return T;
+    } finally {
+      trash.forEach(function (x) { try { x.delete(); } catch (e2) { /* schon frei */ } });
+    }
+  }
+  /* bevorzugt: ein Körper; ohne WASM (offline): Schichtaufbau */
+  function bodyTrisAsync(m) {
+    return loadManifold().then(function (W) { return bodySolid(m, W); }, function () { return bodyTris(m); });
+  }
+
+  /* Korpus als Dreiecke (Schichtaufbau, Ersatzweg) */
   function bodyTris(m) {
     var g = m.g, N = g.nx * g.ny, res = g.res, T = new Tris(), k, i, j;
     var tolB = 0.04;
@@ -456,13 +602,7 @@
       f[k] = v;
     }
     prism(contours(f, g, tolB), 0, BACK, T);
-    /* Schichten */
-    var zs = [BACK, m.zRoof, m.depth];
-    if (m.slot) zs.push(m.slot.z0, m.slot.z1);
-    for (var z = m.zRoof + ROOF_STEP; z < m.depth - 1e-6; z += ROOF_STEP) zs.push(z);
-    zs = zs.filter(function (z) { return z >= BACK && z <= m.depth; }).sort(function (a, b) { return a - b; });
-    var uniq = [];
-    zs.forEach(function (z) { if (!uniq.length || z - uniq[uniq.length - 1] > 1e-4) uniq.push(z); });
+    var uniq = zLevels(m);
     var lastKey = null, lastStart = null, lastField = null;
     function flush(zEnd) { if (lastField) prism(contours(lastField, g, tolB), lastStart - OVERLAP, zEnd, T); }
     for (var s = 0; s < uniq.length - 1; s++) {
@@ -491,19 +631,7 @@
       lastKey = key; lastStart = za; lastField = out;
     }
     flush(m.depth);
-    /* Gewinderohr (Innengewinde) */
-    if (m.cap) {
-      var R = m.cap.R, zsT = threadZs(TUBE_L), Ro = R + CLEAR + TUBE_T;
-      revolve(m.cap.x, m.cap.y, 120, function (th) {
-        var loop = zsT.map(function (z) {
-          var r = R - THREAD_H + CLEAR + THREAD_H * threadP(z / PITCH - th / (2 * Math.PI));
-          r = Math.max(r, R + CLEAR + 0.4 - z); /* Einführfase */
-          return [r, z];
-        });
-        loop.push([Ro, TUBE_L], [Ro, 0]);
-        return loop;
-      }, T);
-    }
+    tubeTris(m, T);
     return T;
   }
 
@@ -551,7 +679,7 @@
     return new Blob([buf], { type: 'model/stl' });
   }
 
-  var API = { design: design, bodyTris: bodyTris, letterTris: letterTris, capTris: capTris, stl: stl, contours: contours, dims: dims, SIZES: SIZES };
+  var API = { design: design, bodyTris: bodyTris, bodyTrisAsync: bodyTrisAsync, letterTris: letterTris, capTris: capTris, stl: stl, contours: contours, dims: dims, SIZES: SIZES };
   if (typeof window !== 'undefined') window.LandkautzSpardose = API;
   if (typeof document === 'undefined') return;
 
@@ -865,10 +993,14 @@
         showMsg('STL-Dateien werden erstellt …');
         loadFont(fontById(state.font)).then(function () {
           setTimeout(function () {
+            var m, base;
             try {
-              var m = design(params(), 0.12), base = 'spardose-' + state.text.trim().toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-');
+              m = design(params(), 0.12);
+              base = 'spardose-' + state.text.trim().toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-');
+            } catch (e) { showMsg('Fehler beim Erstellen: ' + e.message, true); return; }
+            bodyTrisAsync(m).then(function (bodyT) {
               var files = [
-                [base + '-korpus.stl', stl(bodyTris(m), 'Spardose Korpus - Landkautz')],
+                [base + '-korpus.stl', stl(bodyT, 'Spardose Korpus - Landkautz')],
                 [base + '-buchstaben.stl', stl(letterTris(m), 'Spardose Buchstaben - Landkautz')],
                 [base + '-deckel.stl', stl(capTris(m), 'Spardose Deckel - Landkautz')]
               ];
@@ -880,9 +1012,9 @@
                 }, i * 400);
               });
               showMsg('Fertig: Korpus, Buchstaben und Deckel. Farbwechsel ab ' + m.depth.toFixed(1) + ' mm Höhe (Rückseite liegt auf dem Druckbett). Gewindeloch Ø ' + (2 * (m.cap ? m.cap.R : 0)).toFixed(0) + ' mm.');
-            } catch (e) {
+            }).catch(function (e) {
               showMsg('Fehler beim Erstellen: ' + e.message, true);
-            }
+            });
           }, 30);
         });
       });
