@@ -467,13 +467,34 @@
     var tubeTop = TUBE_L, roofH = Math.max(0, Math.min(rMax, depth - FRONT - tubeTop - 2));
     var zRoof = depth - FRONT - roofH;
     var slotLen = Math.min(SLOT_L, depth - BACK - FRONT - 4);
-    var zs0 = (depth - slotLen) / 2, zs1 = zs0 + slotLen;
-    return {
+    /* Schlitz möglichst weit hinten: dort ist der Hohlraum am höchsten (vorne schließt ihn das Dach) */
+    var zs0 = BACK + 2, zs1 = zs0 + slotLen;
+    var m = {
       g: g, p: p, depth: depth, fB: fB, cavity: cavity, rMax: rMax, roofH: roofH, zRoof: zRoof,
       cap: best ? { x: best.x, y: best.y, R: capR } : null,
-      slot: slot ? { x: slot.x, y0: slot.y0, z0: zs0, z1: zs1 } : null,
+      slot: slot ? { x: slot.x, y0: slot.y0, z0: zs0, z1: zs1, segs: [] } : null,
       width: 0, height: 0
     };
+    /* Schlitz Schicht für Schicht bis in den Hohlraum führen: unter dem Dach liegt die
+       Hohlraum-Decke tiefer, der Schlitz reicht dort entsprechend weiter hinunter */
+    if (m.slot) {
+      var lv = zLevels(m), sw = Math.ceil(SLOT_W / 2 / res) + 1, ic = Math.round((slot.x - g.x0) / res);
+      for (var s = 0; s < lv.length - 1; s++) {
+        var za = lv[s], zb = lv[s + 1];
+        if (zb <= zs0 + 1e-6 || za >= zs1 - 1e-6) continue;
+        var e = WALL + Math.max(0, zb - zRoof) * 1.0, yTop = 1e9;
+        for (var ci = ic - sw; ci <= ic + sw && yTop > -1e8; ci++) {
+          var t = -1e9;
+          if (ci >= 0 && ci < nx) for (j = ny - 1; j >= 0; j--) if (sB[j * nx + ci] + e < 0) { t = g.y0 + j * res; break; }
+          yTop = Math.min(yTop, t);
+        }
+        if (yTop < -1e8) { m.slot.z1 = za; break; }   /* kein Hohlraum mehr darunter */
+        m.slot.segs.push({ z0: Math.max(za, zs0), z1: Math.min(zb, zs1), y0: yTop - 0.8 });
+      }
+      if (!m.slot.segs.length) m.slot = null;
+      else m.slot.y0 = m.slot.segs[0].y0;
+    }
+    return m;
   }
 
   function dims(m) {
@@ -545,7 +566,9 @@
       /* Münzschlitz */
       if (m.slot) {
         var top = g.y0 + g.ny * g.res + 5;
-        cuts.push(keep(MF.cube([SLOT_W, top - m.slot.y0, m.slot.z1 - m.slot.z0]).translate([m.slot.x - SLOT_W / 2, m.slot.y0, m.slot.z0])));
+        m.slot.segs.forEach(function (sg) {
+          cuts.push(keep(MF.cube([SLOT_W, top - sg.y0, sg.z1 - sg.z0 + 0.02]).translate([m.slot.x - SLOT_W / 2, sg.y0, sg.z0 - 0.01])));
+        });
       }
       /* Gewindeloch in der Rückwand */
       if (m.cap) {
@@ -609,8 +632,9 @@
       var za = uniq[s], zb = uniq[s + 1], zm = (za + zb) / 2;
       var e = WALL + Math.max(0, zb - m.zRoof) * 1.0;
       var closed = e > m.rMax + WALL - 0.05 && zb > m.zRoof;
-      var inSlot = m.slot && zm > m.slot.z0 && zm < m.slot.z1;
-      var key = (closed ? 'solid' : e.toFixed(3)) + (inSlot ? 's' : '');
+      var inSlot = null;
+      if (m.slot) m.slot.segs.forEach(function (sg) { if (zm > sg.z0 && zm < sg.z1) inSlot = sg; });
+      var key = (closed ? 'solid' : e.toFixed(3)) + (inSlot ? 's' + inSlot.y0.toFixed(3) : '');
       if (key === lastKey) continue;
       flush(za);
       var fc = closed ? null : m.cavity(e), out = new Float32Array(N);
@@ -622,7 +646,7 @@
           if (fc) v2 = Math.max(v2, -fc[k]);
           if (inSlot) {
             var x = g.x0 + i * res;
-            var dSlot = Math.max(Math.abs(x - m.slot.x) - SLOT_W / 2, m.slot.y0 - y);
+            var dSlot = Math.max(Math.abs(x - m.slot.x) - SLOT_W / 2, inSlot.y0 - y);
             v2 = Math.max(v2, -dSlot);
           }
           out[k] = v2;
