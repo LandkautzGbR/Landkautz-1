@@ -1,23 +1,14 @@
 // Formbox – Geometriekern. Läuft im Web Worker und (für Tests) in Node.
 // Alle Maße in mm, Z zeigt nach oben, das Modell steht auf z = 0 und ist in XY zentriert.
 import Module from './vendor/manifold.js';
+import { DEFAULTS } from './settings.js';
 import wasm64 from './vendor/manifold-wasm.js';
 
 const LIP = 3;          // so tief greift die Wand über das Podest der Grundplatte
 const RIM = 5;          // Rand über dem Füllstand
-const PIN_R = 2, PIN_L = 3;
 const rad = a => a * Math.PI / 180;
 
-export const DEFAULTS = {
-  mode: 'box',          // box = Gießkasten, shell = Stützschale, direct = Direktform
-  outline: 'adaptive',  // adaptive | rect | round
-  gap: 10, smooth: 12, wall: 2.4, detail: 110,
-  planes: [{ angle: 0, offset: 0 }],
-  flange: 12, flangeT: 4, tol: 0.2, clamp: 'screw', screw: 4.4, spacing: 40,
-  channels: 'off',
-  base: 3, fused: false,
-  funnel: 14, vents: true, pour: 'bottom',
-};
+export { DEFAULTS };
 
 let wasmBin;
 export async function freshWasm() {  // je Durchlauf eine neue Instanz: gibt den gesamten WASM-Speicher wieder frei
@@ -135,25 +126,26 @@ function repair(W, g, bb) {   // löchrige oder kaputte Netze über das Voxelgit
   const m = W.Manifold.levelSet(q => d(q[0], q[1], q[2]), { min: [bb.min[0] - p, bb.min[1] - p, -p], max: [bb.max[0] + p, bb.max[1] + p, bb.max[2] + p] }, g.h);
   return m.trimByPlane([0, 0, 1], 0);
 }
-function peaks(g, topOf, sep, max) {   // höchste Stellen: dort sammelt sich Luft
+function peaks(g, _, sep, max) {   // höchste Stellen: dort sammelt sich Luft
   const { nx, ny, nz, s, h, ox, oy, oz } = g, H = new Float32Array(nx * ny).fill(-1e9), cand = [];
   for (let c = 0; c < nx * ny; c++) for (let z = nz - 1; z >= 0; z--) if (s[z * nx * ny + c]) { H[c] = z; break; }
-  const r = Math.max(2, Math.round(sep / 2 / h));
-  for (let y = r; y < ny - r; y++) for (let x = r; x < nx - r; x++) {
-    const v = H[y * nx + x]; if (v < 0) continue;
-    let ok = true, lower = false;
-    for (let b = -r; b <= r && ok; b++) for (let a = -r; a <= r; a++) { const w = H[(y + b) * nx + x + a]; if (w > v) { ok = false; break; } if (w < v) lower = true; }
-    if (ok && lower) cand.push([ox + x * h, oy + y * h, oz + v * h]);
+  const r = Math.max(2, Math.round(sep / 2 / h)), seen = new Uint8Array(nx * ny);
+  for (let c0 = 0; c0 < nx * ny; c0++) {   // zusammenhängende Plateaus gleicher Höhe
+    if (seen[c0] || H[c0] < 0) continue; const cells = [c0], v = H[c0]; let ok = true; seen[c0] = 1;
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k], x = c % nx, y = (c - x) / nx;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b, d = Y * nx + X; if (X < 0 || Y < 0 || X >= nx || Y >= ny) continue; if (H[d] > v) ok = false; else if (H[d] === v && !seen[d]) { seen[d] = 1; cells.push(d); } }
+    }
+    if (!ok) continue;
+    const mx = cells.reduce((a, c) => a + c % nx, 0) / cells.length, my = cells.reduce((a, c) => a + Math.floor(c / nx), 0) / cells.length;
+    let q = c0, dm = 1e9; for (const c of cells) { const e = (c % nx - mx) ** 2 + (Math.floor(c / nx) - my) ** 2; if (e < dm) { dm = e; q = c; } }
+    const x = q % nx, y = Math.floor(q / nx); let top = true;
+    for (let b = -r; b <= r && top; b++) for (let a = -r; a <= r; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < nx && Y < ny && H[Y * nx + X] > v) { top = false; break; } }
+    if (top) cand.push({ x: ox + x * h, y: oy + y * h, z: oz + v * h });
   }
-  cand.sort((a, b) => b[2] - a[2]);
-  // Plateaus auf ihren Schwerpunkt zusammenziehen
-  const res = [];
-  for (const p of cand) {
-    const q = res.find(o => Math.hypot(o.x - p[0], o.y - p[1]) < sep);
-    if (!q) { if (res.length < max) res.push({ x: p[0], y: p[1], z: p[2], sx: p[0], sy: p[1], n: 1 }); }
-    else if (Math.abs(q.z - p[2]) < h / 2) { q.sx += p[0]; q.sy += p[1]; q.n++; }
-  }
-  return res.map(p => { const x = p.sx / p.n, y = p.sy / p.n, i = Math.round((y - oy) / h) * nx + Math.round((x - ox) / h); return Math.abs(oz + H[i] * h - p.z) < h ? { x, y, z: p.z } : { x: p.x, y: p.y, z: p.z }; });
+  cand.sort((a, b) => b.z - a.z); const res = [];
+  for (const p of cand) if (res.length < max && res.every(o => Math.hypot(o.x - p.x, o.y - p.y) >= sep)) res.push(p);
+  return res;
 }
 
 /* ---------- Hinterschnitte ---------- */
@@ -209,29 +201,305 @@ function outlineOf(W, model, S, bb, gap) {
   return o.decompose().length > 1 ? o.hull() : o;
 }
 
-/* ---------- Hauptfunktion ---------- */
-export async function generate(pos, settings, progress = () => {}) {
-  const S = { ...DEFAULTS, ...settings }, warn = [], W = await freshWasm(), { Manifold: M, CrossSection: CS } = W;
-  const bb = bounds(pos), top = bb.max[2], t = S.gap, w = S.wall, fw = S.flange, ft = S.flangeT;
-  progress('Modell prüfen');
-  let model, repaired = false, g = null;
-  const grid = pad => voxelize(pos, bb, pad, S.detail, repaired);
-  try { model = toManifold(W, pos); } catch (e) {
-    repaired = true; model = repair(W, grid(3), bb);
-    if (model.isEmpty()) throw new Error('Das Modell hat keinen geschlossenen Körper. Bitte im Slicer oder CAD reparieren und neu laden.');
-    warn.push('Das Netz war nicht geschlossen und wurde neu aufgebaut. Feine Details können weicher sein; ein höherer Detailgrad hilft.');
+/* ---------- Werkzeuge auf dem Voxelgitter ---------- */
+const soup = m => {
+  const g = m.getMesh(), o = new Float32Array(g.triVerts.length * 3), n = g.numProp;
+  for (let i = 0; i < g.triVerts.length; i++) { const t = g.triVerts[i] * n; o[3 * i] = g.vertProperties[t]; o[3 * i + 1] = g.vertProperties[t + 1]; o[3 * i + 2] = g.vertProperties[t + 2]; }
+  return o;
+};
+function signed(g, mask) {   // Abstand zur Oberfläche, innen positiv
+  const out = edt(mask, 1, g.nx, g.ny, g.nz, g.h), ins = edt(mask, 0, g.nx, g.ny, g.nz, g.h);
+  for (let i = 0; i < out.length; i++) out[i] = Math.min(1e4, ins[i]) - Math.min(1e4, out[i]);
+  blur(out, g.nx, g.ny, g.nz); return out;
+}
+function iso(W, g, f, level, coarse = 1) {   // Körper { f > level }
+  const d = sampler(g, f), { h } = g;
+  return W.Manifold.levelSet(q => d(q[0], q[1], q[2]) - level, { min: [g.ox + h, g.oy + h, g.oz + h], max: [g.ox + (g.nx - 2) * h, g.oy + (g.ny - 2) * h, g.oz + (g.nz - 2) * h] }, Math.max(h, 0.6) * coarse).simplify(0.02);
+}
+export function cavityOf(g) {   // nach oben offener Hohlraum eines Gefäßes; oberhalb des Randes nach oben verlängert
+  const { nx, ny, nz, s } = g, A = nx * ny, cav = new Uint8Array(s.length), st = new Int32Array(A), free = new Uint8Array(A).fill(1);
+  let count = 0, topZ = -1;
+  for (let z = nz - 1; z >= 0; z--) {
+    const o = z * A, seen = new Uint8Array(A); let n = 0;
+    const add = c => { if (!seen[c] && !s[o + c]) { seen[c] = 1; st[n++] = c; } };
+    for (let x = 0; x < nx; x++) { add(x); add(A - 1 - x); } for (let y = 0; y < ny; y++) { add(y * nx); add(y * nx + nx - 1); }
+    while (n) { const c = st[--n], x = c % nx; if (x) add(c - 1); if (x < nx - 1) add(c + 1); if (c >= nx) add(c - nx); if (c < A - nx) add(c + nx); }
+    for (let c = 0; c < A; c++) { if (s[o + c]) free[c] = 0; else if (!seen[c] && free[c]) { cav[o + c] = 1; count++; if (topZ < 0) topZ = z; } }
   }
-  if (model.numTri() > 200000) model = model.simplify(0.03);
+  for (let z = topZ + 1; topZ >= 0 && z < nz; z++) for (let c = 0; c < A; c++) cav[z * A + c] = cav[topZ * A + c];
+  return { mask: cav, volume: count * g.h ** 3, rim: g.oz + topZ * g.h };
+}
+export function pockets(g, room, seed, dir, minVol = 6) {
+  // Luftblasen: Stellen im Raum `room`, von denen Luft nicht waagerecht oder in Richtung dir (+1 oben, −1 unten) zur Öffnung `seed` kommt
+  const { nx, ny, nz, h, ox, oy, oz } = g, A = nx * ny, E = new Uint8Array(room.length), st = new Int32Array(room.length); let n = 0;
+  const from = dir > 0 ? nz - 1 : 0, end = dir > 0 ? -1 : nz;
+  for (let z = from; z !== end; z -= dir) {
+    const o = z * A, up = o + dir * A;
+    const add = i => { if (room[i] && !E[i]) { E[i] = 1; st[n++] = i; } };
+    for (let c = 0; c < A; c++) if (seed(c, z) || (z !== from && E[up + c])) add(o + c);
+    while (n) { const i = st[--n], c = i - o, x = c % nx; if (x) add(i - 1); if (x < nx - 1) add(i + 1); if (c >= nx) add(i - nx); if (c < A - nx) add(i + nx); }
+  }
+  const res = [];
+  for (let i0 = 0; i0 < room.length; i0++) if (room[i0] && !E[i0]) {
+    const cells = []; E[i0] = 1; st[n++] = i0;
+    while (n) { const i = st[--n]; cells.push(i); const x = i % nx, y = Math.floor(i / nx) % ny; for (const [ok, k] of [[x, i - 1], [x < nx - 1, i + 1], [y, i - nx], [y < ny - 1, i + nx], [i >= A, i - A], [i < room.length - A, i + A]]) if (ok && room[k] && !E[k]) { E[k] = 1; st[n++] = k; } }
+    const vol = cells.length * h ** 3; if (vol < minVol || cells.length < 5) continue;
+    let best = -1e9; for (const i of cells) best = Math.max(best, dir * Math.floor(i / A));
+    const tip = cells.filter(i => dir * Math.floor(i / A) === best), mx = tip.reduce((a, i) => a + i % nx, 0) / tip.length, my = tip.reduce((a, i) => a + Math.floor(i / nx) % ny, 0) / tip.length;
+    let c = tip[0], dm = 1e9; for (const i of tip) { const e = (i % nx - mx) ** 2 + (Math.floor(i / nx) % ny - my) ** 2; if (e < dm) { dm = e; c = i; } }
+    res.push({ x: ox + (c % nx) * h, y: oy + (Math.floor(c / nx) % ny) * h, z: oz + dir * best * h, vol, area: tip.length * h * h, i: c });
+  }
+  return res.sort((a, b) => b.vol - a.vol);
+}
+function clearUndercuts(W, model, angle, offset, detail, bb) {   // Hinterschnitte zur Trennebene hin auffüllen
+  const pos = soup(model.rotate([0, 0, -angle])), b = bounds(pos), g = voxelize(pos, b, 4, detail), { nx, ny, nz, h, oy, s } = g, F = new Uint8Array(s.length); let n = 0;
+  const mid = (offset - oy) / h;
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) for (const d of [1, -1]) {
+    const at = y => (z * ny + y) * nx + x; let run = 0;
+    for (let y = d > 0 ? ny - 1 : 0; d > 0 ? y >= mid : y < mid; y -= d) { const i = at(y); if (s[i]) run = 1; else if (run) { F[i] = 1; n++; } }
+  }
+  if (n * h ** 3 < 2) return { model, fill: null, volume: 0 };
+  // nur Bereiche, die dicker als ein Voxel sind, dann so weit aufdicken, dass sie sicher ins Modell greifen
+  const fill = iso(W, g, signed(g, F), -0.7 * h).trimByPlane([0, 0, 1], b.min[2]).trimByPlane([0, 0, -1], -b.max[2]).rotate([0, 0, angle]);
+  return { model: model.add(fill), fill, volume: n * h ** 3 };
+}
+export function trace(CS, art, width) {   // Graustufenbild (255 = Motiv) in Konturen umwandeln
+  const { w, h, data } = art, v = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? 0 : data[y * w + x], next = new Map(), T = 127.5;
+  const E = (x, y, e) => (y + 1) * (w + 2) * 2 + (x + 1) * 2 + e, pt = new Map();   // e 0: Kante nach rechts, 1: nach unten
+  const edge = (x, y, e) => { const k = E(x, y, e); if (!pt.has(k)) { const a = v(x, y), b = e ? v(x, y + 1) : v(x + 1, y), t = (T - a) / (b - a); pt.set(k, e ? [x, y + t] : [x + t, y]); } return k; };
+  const link = (a, b) => { const l = next.get(a); l ? l.push(b) : next.set(a, [b]); };
+  for (let y = -1; y < h; y++) for (let x = -1; x < w; x++) {
+    const c = (v(x, y) > T ? 8 : 0) | (v(x + 1, y) > T ? 4 : 0) | (v(x + 1, y + 1) > T ? 2 : 0) | (v(x, y + 1) > T ? 1 : 0); if (!c || c === 15) continue;
+    const t = () => edge(x, y, 0), b = () => edge(x, y + 1, 0), l = () => edge(x, y, 1), r = () => edge(x + 1, y, 1);
+    const S = { 1: [[l, b]], 2: [[b, r]], 3: [[l, r]], 4: [[r, t]], 5: [[l, b], [r, t]], 6: [[b, t]], 7: [[l, t]], 8: [[t, l]], 9: [[t, b]], 10: [[t, l], [b, r]], 11: [[t, r]], 12: [[r, l]], 13: [[r, b]], 14: [[b, l]] }[c];
+    for (const [p, q] of S) link(p(), q());
+  }
+  const polys = [], k = width / w;
+  for (const s0 of next.keys()) { while (next.get(s0)?.length) { const p = []; let c = s0; do { p.push([(pt.get(c)[0] - w / 2) * k, (h / 2 - pt.get(c)[1]) * k]); c = next.get(c)?.pop(); } while (c !== undefined && c !== s0); if (p.length > 2) polys.push(p); } }
+  return polys.length ? new CS(polys, 'EvenOdd').simplify(0.03) : null;
+}
 
-  const planes = S.planes.map(p => { const a = rad(p.angle); return { u: [Math.cos(a), Math.sin(a)], n: [-Math.sin(a), Math.cos(a)], c: p.offset, angle: p.angle }; });
+/* ---------- Modell vorbereiten ---------- */
+function prepare(W, model, S, warn, progress) {
+  const { Manifold: M, CrossSection: CS } = W, box = () => { const b = model.boundingBox(); return b; };
+  const vox = pad => { const p = soup(model), b = bounds(p); return voxelize(p, b, pad, S.detail); };
+  if (S.shrink) model = model.scale(1 / (1 - S.shrink / 100));
+  if (S.planter) {
+    progress('Pflanzgefäß formen');
+    const b = box(), cut = b.max[2] * S.planterCut / 100, g = vox(4), { nx, ny, nz, h, oz } = g, A = nx * ny, zc = Math.min(nz - 1, Math.max(0, Math.round((cut - oz) / h)));
+    const f0 = g.s.slice(); for (let z = zc; z < nz; z++) f0.copyWithin(z * A, zc * A, (zc + 1) * A);
+    const ins = edt(f0, 0, nx, ny, nz, h), m = new Uint8Array(f0.length);
+    for (let z = nz - 1; z >= 0; z--) for (let c = 0; c < A; c++) { const i = z * A + c; m[i] = ins[i] > S.planterWall && oz + z * h > S.planterWall && (z === nz - 1 || m[i + A]) ? 1 : 0; }
+    const hole = iso(W, g, signed(g, m), 0);
+    if (hole.isEmpty() || hole.trimByPlane([0, 0, -1], -cut).volume() < 50) warn.push('Für einen Pflanzraum ist das Modell bei dieser Höhe und Wandstärke zu schmal.');
+    else {
+      model = model.trimByPlane([0, 0, -1], -cut).subtract(hole);
+      if (S.drain > 0) { const q = hole.boundingBox(), sl = hole.slice(q.min[2] + 1), c = sl.isEmpty() ? null : sl.bounds(); if (c) model = model.subtract(M.cylinder(q.min[2] + 4, S.drain / 2, S.drain / 2, 48).translate([(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2, -1])); }
+    }
+  }
+  if (S.hollow) {
+    progress('Modell aushöhlen');
+    const g = vox(3), core = iso(W, g, signed(g, g.s), S.hollowWall);
+    if (core.isEmpty() || core.volume() < 50) warn.push('Das Modell ist zu dünn zum Aushöhlen.');
+    else {
+      const q = core.boundingBox(), sl = core.slice(q.min[2] + 0.6);
+      model = model.subtract(core);
+      if (S.hollowOpen) model = model.subtract(sl.extrude(q.min[2] + 1.7).translate([0, 0, -1]));
+      else { const c = sl.decompose().sort((a, b) => b.area() - a.area())[0].bounds(); model = model.subtract(M.cylinder(q.min[2] + 3, 2, 2, 32).translate([(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2, -1])); }
+    }
+  }
+  if (S.plinth) {
+    progress('Sockel anfügen');
+    const foot = CS.ofPolygons(model.slice(0.3).toPolygons().filter(p => area(p) > 0.5)), H = S.plinthH, n = Math.max(2, Math.ceil(H / 0.4)), lay = [];
+    if (foot.isEmpty()) warn.push('Der Sockel braucht eine flache Standfläche.');
+    else {
+      const sl = Math.tan(rad(90 - S.plinthAngle));   // Neigung der Flanke zur Senkrechten
+      for (let i = 0; i < n; i++) { const z = H * i / n, o = Math.max(0.2, S.plinthGrow - z * sl); lay.push(foot.offset(o, 'Round', 2, 48).extrude(H / n + (i < n - 1 ? 0.01 : 0.3)).translate([0, 0, z])); }
+      model = model.translate([0, 0, H]).add(M.union(lay));
+    }
+  }
+  if (S.seal > 0) {   // Spalten unter dem Rand schließen: alles, was knapp über der Platte schwebt, bis unten verlängern
+    const lay = []; for (let z = 0.15; z < S.seal; z += 0.35) { const c = model.slice(z); if (!c.isEmpty()) lay.push(c.extrude(z + 0.02)); }
+    if (lay.length) model = model.add(M.union(lay)).trimByPlane([0, 0, 1], 0);
+  }
+  if (S.sprue) {
+    const g = vox(3), P = peaks(g, null, 12, 1)[0], r = S.sprueD / 2;
+    if (P) model = model.add(M.cylinder(S.sprueH + 2, r, r * 1.5, 48).translate([P.x, P.y, P.z - 2]));
+  }
+  if (S.nx * S.ny > 1) {
+    const b = box(), dx = b.max[0] - b.min[0] + S.pitch, dy = b.max[1] - b.min[1] + S.pitch, l = [];
+    for (let i = 0; i < S.nx; i++) for (let j = 0; j < S.ny; j++) l.push(model.translate([(i - (S.nx - 1) / 2) * dx, (j - (S.ny - 1) / 2) * dy, 0]));
+    model = M.compose(l);
+  }
+  return model;
+}
+
+/* ---------- Hauptfunktion ---------- */
+export async function generate(pos0, settings, progress = () => {}) {
+  const S = { ...DEFAULTS, ...settings }, warn = [], W = await freshWasm(), { Manifold: M, CrossSection: CS } = W, mode = S.mode;
+  const w = S.wall, fw = S.flange, ft = S.flangeT;
+  const directLike = mode === 'direct' || mode === 'skin', poured = ['box', 'tray', 'shell', 'multi'].includes(mode);
+  progress('Modell prüfen');
+  let model, repaired = false;
+  const rebuildMesh = () => { const b = bounds(pos0); return repair(W, voxelize(pos0, b, 3, S.detail, true), b); };
+  if (S.safe) { model = rebuildMesh(); repaired = true; }
+  else try { model = toManifold(W, pos0); } catch (e) {
+    model = rebuildMesh(); repaired = true;
+    if (!model.isEmpty()) warn.push('Das Netz war nicht geschlossen und wurde neu aufgebaut. Feine Details können weicher sein; ein höherer Detailgrad hilft.');
+  }
+  if (model.isEmpty()) throw new Error('Das Modell hat keinen geschlossenen Körper. Bitte im Slicer oder CAD reparieren und neu laden.');
+  if (S.simplify > 0) model = model.simplify(S.simplify); else if (model.numTri() > 200000) model = model.simplify(0.03);
+
+  const art = S.art ? trace(CS, S.art, S.textW) : null;
+  const dirT = [Math.sin(rad(S.textAngle)), -Math.cos(rad(S.textAngle))];
+  const prism = (len = 2000) => art.extrude(len).rotate([90, 0, S.textAngle]).translate([0, 0, S.textZ]);
+  const stamp = body => {   // Schrift auf einer Außenfläche: der Körper selbst, um die Tiefe verschoben, begrenzt sie
+    const d = S.textDepth;
+    return S.textRaised ? body.add(prism().intersect(body.translate([dirT[0] * d, dirT[1] * d, 0]))) : body.subtract(prism().subtract(body.translate([-dirT[0] * d, -dirT[1] * d, 0])));
+  };
+
+  if (S.hollow && ['direct', 'slip'].includes(mode)) { S.hollow = false; warn.push('Aushöhlen wirkt bei diesem Verfahren nicht, weil ein loser Kern in der Form entstünde.'); }
+  model = prepare(W, model, S, warn, progress);
+  if (art && S.textOn === 'model') model = stamp(model);
+  const planes = (mode === 'tray' || mode === 'fixture' || mode === 'protect' ? [] : mode === 'slip' ? (S.planes.length ? S.planes.slice(0, 1) : [{ angle: 0, offset: 0 }]) : S.planes)
+    .map(p => { const a = rad(p.angle); return { u: [Math.cos(a), Math.sin(a)], n: [-Math.sin(a), Math.cos(a)], c: p.offset, angle: p.angle }; });
+  let clearFill = null;
+  if (S.clear && ['direct', 'slip', 'skin', 'multi'].includes(mode)) {
+    if (planes.length === 1) {
+      progress('Hinterschnitte entfernen');
+      const c = clearUndercuts(W, model, planes[0].angle, planes[0].c, S.detail);
+      if (mode === 'multi') clearFill = c.fill; else if (c.fill) { model = c.model; warn.push(`Hinterschnitte aufgefüllt: ${(c.volume / 1000).toFixed(1).replace('.', ',')} ml. Das Gussteil ist an diesen Stellen etwas voller als das Modell.`); }
+    } else warn.push('Hinterschnitte lassen sich nur mit genau einer Trennebene automatisch entfernen.');
+  }
+  if (model.isEmpty()) throw new Error('Nach den Änderungen bleibt vom Modell nichts übrig. Bitte die Werkzeuge im Reiter Modell prüfen.');
+  let pos = soup(model); const bb = bounds(pos), top = bb.max[2], castVol = model.volume(); let t = S.gap;
+  const grid = pad => voxelize(pos, bb, pad, S.detail);
+
   const at = (p, u, z) => [p.u[0] * u + p.n[0] * p.c, p.u[1] * u + p.n[1] * p.c, z];
   const slab = (p, u0, u1, z0, z1, half) => M.cube([u1 - u0, 2 * half, z1 - z0]).translate([u0, p.c - half, z0]).rotate([0, 0, p.angle]);
   const across = (p, q, r, half) => M.cylinder(2 * half, r, r, 32, true).rotate([90, 0, p.angle]).translate(q);
+  const parts = [], push = (id, name, kind, m, dir = [0, 0, 0], count = 1) => {
+    if (!m || m.isEmpty()) return;
+    const me = m.getMesh(), b = m.boundingBox();
+    parts.push({ id, name, kind, dir, count, volume: m.volume(), size: [0, 1, 2].map(i => b.max[i] - b.min[i]), pos: me.vertProperties, np: me.numProp, tri: me.triVerts });
+  };
+  const onto = m => m.add(m.slice(0.02).extrude(0.32).translate([0, 0, -0.3]));   // Modell sicher mit der Platte darunter verschmelzen
+  const crumbs = m => { const bits = m.decompose(); return bits.length > 1 ? M.compose(bits.filter(b => b.volume() < -0.01 || b.volume() > 20)) : m; };
+  // Silikon kommt nur dorthin, wo es von oben hineinläuft: das Innere hohler Modelle bleibt leer
+  const reach = m => { const l = m.decompose(), k = l.filter(b => b.volume() < 0 || b.boundingBox().max[2] > fillZ - 0.1); return k.length && k.length < l.length ? M.compose(k) : m; };
+  const round = c => CS.ofPolygons(c.toPolygons().filter(p => area(p) > 0));   // Umriss ohne Löcher
+  const finish = stats => ({ parts, warn, repaired, stats: { silicone: 0, cast: castVol, screws: 0, clamps: 0, undercut: null, traps: 0, height: top, ...stats } });
+  const keySpots = (g, f, p, r, inside, max = 6) => {   // Passmarken: Punkte auf der Trennebene mit genug Material ringsum
+    const d = sampler(g, f), R = Math.hypot(g.nx, g.ny) * g.h / 2, c = [], hi = top + t;
+    for (let u = -R; u < R; u += 1.5) for (let z = r + 2; z < hi - r; z += 1.5) {
+      const q = at(p, u, z), e = Math.min(-d(q[0], q[1], z), inside(q[0], q[1], z));
+      if (e > r + 1 && planes.every(o => o === p || Math.abs(q[0] * o.n[0] + q[1] * o.n[1] - o.c) > r + 2)) c.push({ q, u, z, e });
+    }
+    c.sort((a, b) => b.e - a.e); const res = [];
+    // abwechselnd links und rechts, möglichst weit auseinander
+    while (c.length && res.length < max) { let k = 0, best = -1; c.forEach((o, i) => { const m = res.length ? Math.min(...res.map(x => Math.hypot(x.u - o.u, x.z - o.z))) : o.e; if (m > best) { best = m; k = i; } }); if (res.length && best < 4 * r) break; res.push(c[k]); }
+    return res;
+  };
+  const polyDist = cs => { const L = cs.toPolygons(); return (x, y) => { let m = 1e9; for (const p of L) for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const ax = p[j][0], ay = p[j][1], bx = p[i][0] - ax, by = p[i][1] - ay, k = Math.min(1, Math.max(0, ((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by || 1))); m = Math.min(m, Math.hypot(x - ax - k * bx, y - ay - k * by)); } let ins = false; for (const p of L) for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) ins = !ins; return ins ? m : -m; }; };
 
-  let inner, outer, z0, z1, padShape = null, silicone = null, marks = [], fillZ = 0;
-  let flanges = [], spots = [];  // Flansche; Punkte für Schrauben, Klammern und Zapfen
-  const cuts = [], adds = [];
-  const rows = (lo, hi) => {     // Höhen für Schrauben und Zapfen
+  /* ----- Halterung ----- */
+  if (mode === 'fixture') {
+    progress('Aufnahme formen');
+    const g = grid(S.clearance + 3), A = g.nx * g.ny, F = g.s.slice(); for (let i = A; i < F.length; i++) if (F[i - A]) F[i] = 1;   // nach oben frei: Teil lässt sich einsetzen
+    const cut = iso(W, g, signed(g, F), -S.clearance), hh = Math.min(S.fixH, top * 0.9), o = outlineOf(W, model, S, bb, t), b = o.bounds();
+    let body = o.extrude(hh + S.base).translate([0, 0, -S.base]);
+    if (art && S.textOn === 'wall') body = stamp(body);
+    if (S.fixHoles) {
+      const e = 12, r = CS.square([b.max[0] - b.min[0] + 2 * e - 8, b.max[1] - b.min[1] + 2 * e - 8], true).offset(4, 'Round', 2, 48).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
+      const holes = [[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.min[0], b.max[1]], [b.max[0], b.max[1]]].map(([x, y], i) => M.cylinder(S.base + 2, S.screw / 2, S.screw / 2, 32).translate([x + (i % 2 ? e / 2 : -e / 2), y + (i > 1 ? e / 2 : -e / 2), -S.base - 1]));
+      body = body.add(r.extrude(S.base).translate([0, 0, -S.base])).subtract(M.union(holes));
+    }
+    if (S.fixGrip) body = body.subtract(M.cylinder(b.max[1] - b.min[1] + 80, 9, 9, 48, true).rotate([90, 0, 0]).scale([1, 1, 1]).translate([(b.min[0] + b.max[0]) / 2, 0, hh + 2]));
+    body = body.subtract(cut.trimByPlane([0, 0, 1], 0).add(model));
+    if (art && S.textOn === 'base') body = body.subtract(art.mirror([1, 0]).extrude(S.textDepth + 1).translate([0, 0, -S.base - 1]));
+    push('halterung', 'Halterung', 'wall', body, [0, 0, -1]); push('modell', 'Modell', 'model', model);
+    return finish({ cast: 0 });
+  }
+
+  /* ----- Schutzbox ----- */
+  if (mode === 'protect') {
+    progress('Schutzbox formen');
+    const c = S.clearance, zs = Math.round(top * S.splitZ / 100 * 10) / 10, g = grid(c + 4), A = g.nx * g.ny, nz = g.nz, F = g.s.slice(), k = Math.min(nz - 2, Math.max(1, Math.round((zs - g.oz) / g.h)));
+    for (let z = 1; z < k; z++) for (let i = 0; i < A; i++) if (F[(z - 1) * A + i]) F[z * A + i] = 1;
+    for (let z = nz - 2; z >= k; z--) for (let i = 0; i < A; i++) if (F[(z + 1) * A + i]) F[z * A + i] = 1;
+    const room = iso(W, g, signed(g, F), -c), ww = Math.max(3, w), o = outlineOf(W, model, S, bb, c + ww), lo = -c - ww, hi = top + c + ww;
+    let body = o.extrude(hi - lo).translate([0, 0, lo]);
+    if (art && S.textOn === 'wall') body = stamp(body);
+    if (S.bands) { const b = o.bounds(), dx = (b.max[0] - b.min[0]) / 4, mx = (b.min[0] + b.max[0]) / 2, ring = body.subtract(o.offset(-1.2, 'Round').extrude(hi - lo - 2.4).translate([0, 0, lo + 1.2])); body = body.subtract(M.union([-dx, dx].map(x => M.cube([7, 4000, 4000], true).translate([mx + x, 0, 0]).intersect(ring)))); }
+    body = body.subtract(room.add(model));
+    const ring = (a, b, h) => o.offset(a, 'Round').subtract(o.offset(b, 'Round')).extrude(h).translate([0, 0, zs - 0.01]);
+    let [up, low] = body.splitByPlane([0, 0, 1], zs);
+    low = low.add(ring(-ww / 2 - S.tol / 2 - (S.bands ? 0.4 : 0), -ww, 2.5).subtract(room)); up = up.subtract(ring(-ww / 2 + S.tol / 2 - (S.bands ? 0.4 : 0), -ww - 0.5, 2.9));
+    if (art && S.textOn === 'base') low = low.subtract(art.mirror([1, 0]).extrude(S.textDepth + 1).translate([0, 0, lo - 1]));
+    push('unterteil', 'Unterteil', 'base', crumbs(low), [0, 0, -1]); push('oberteil', 'Oberteil', 'wall', crumbs(up), [0, 0, 1.6]); push('modell', 'Modell', 'model', model);
+    return finish({ cast: 0 });
+  }
+
+  /* ----- Gipsform für Schlickerguss ----- */
+  if (mode === 'slip') {
+    progress('Gipsform berechnen');
+    const p = planes[0]; let m = model.rotate([0, 0, -p.angle]);
+    let q = soup(m), b = bounds(q), g = voxelize(q, b, 4, S.detail); const cv = cavityOf(g);
+    if (cv.volume > 200) {   // Gefäße massiv machen: der Hohlraum entsteht beim Schlickerguss von selbst
+      m = m.add(iso(W, g, signed(g, cv.mask), -1.2 * g.h).trimByPlane([0, 0, -1], -cv.rim)); q = soup(m); b = bounds(q);
+    }
+    let mouth = round(m.slice(b.max[2] - 0.4)); if (mouth.area() < 80) { const c = mouth.isEmpty() ? { min: [0, 0], max: [0, 0] } : mouth.bounds(); mouth = CS.circle(S.funnel / 2, 64).translate([(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2]); }
+    const n = 8, H = S.spare, lay = []; for (let i = 0; i < n; i++) lay.push(mouth.offset(0.01 + i * H / n * 0.25, 'Round', 2, 48).extrude(H / n + 0.02).translate([0, 0, b.max[2] - 1.5 + (H + 1.5) * i / n]).scale([1, 1, 1]));
+    const full = m.add(M.union(lay).add(mouth.extrude(H + 1.4).translate([0, 0, b.max[2] - 1.5]))), z0 = -t, z1 = b.max[2] + H - 0.5;
+    const u0 = b.min[0] - t, u1 = b.max[0] + t, v0 = b.min[1] - t, v1 = b.max[1] + t, block = M.cube([u1 - u0, v1 - v0, z1 - z0]).translate([u0, v0, z0]);
+    if (p.c <= b.min[1] || p.c >= b.max[1]) throw new Error('Die Trennebene liegt außerhalb des Modells. Bitte den Versatz verkleinern.');
+    const pl = block.subtract(full); let [A, B] = pl.splitByPlane([0, 1, 0], p.c);
+    q = soup(full.trimByPlane([0, 0, -1], -z1)); b = bounds(q); g = voxelize(q, { min: [u0, v0, 0], max: [u1, v1, z1] }, 2, S.detail);
+    const r = Math.min(5, t / 3), keys = [], f = signed(g, g.s), d = sampler(g, f), cand = [];
+    for (let x = u0 + r + 2; x < u1 - r - 2; x += 2) for (let z = z0 + r + 2; z < z1 - r - 2; z += 2) if (-d(x, p.c, z) > r + 2 || z < -r - 2) cand.push([x, z]);
+    for (const c of [[u0, z0], [u1, z0], [u0, z1], [u1, z1]]) { cand.sort((a, e) => Math.hypot(a[0] - c[0], a[1] - c[1]) - Math.hypot(e[0] - c[0], e[1] - c[1])); const k = cand[0]; if (k && keys.every(e => Math.hypot(e[0] - k[0], e[1] - k[1]) > 3 * r)) keys.push(k); }
+    const dome = e => keys.length ? M.union(keys.map(k => M.sphere(r + e, 48).scale([1, 0.7, 1]).translate([k[0], p.c, k[1]]))) : null;
+    if (keys.length) { A = A.add(dome(0).trimByPlane([0, -1, 0], -p.c - 0.5)); B = B.subtract(dome(S.tol)); }
+    A = crumbs(A); B = crumbs(B);
+    const W2 = u1 - u0 + 2 * w + 15;
+    const tray = (half, sgn) => {
+      const D = sgn > 0 ? v1 - p.c : p.c - v0, y0 = sgn > 0 ? p.c - w - r * 0.7 : v0 - 0.01, len = D + w + r * 0.7 + 0.01;
+      // Boden an der Trennfläche, Rückseite offen zum Eingießen
+      let c = M.cube([u1 - u0 + 2 * w, len, z1 - z0 + 2 * w]).translate([u0 - w, sgn > 0 ? y0 : y0, z0 - w]);
+      const open = M.cube([u1 - u0, 1, z1 - z0]).translate([u0, sgn > 0 ? v1 - 0.5 : v0 - 0.5, z0]);
+      c = c.subtract(half.add(open)); if (sgn > 0) c = c.trimByPlane([0, -1, 0], -v1); else c = c.trimByPlane([0, 1, 0], v0);
+      c = c.rotate([sgn > 0 ? 90 : -90, 0, 0]); const k = c.boundingBox(); return c.translate([-(k.min[0] + k.max[0]) / 2, -(k.min[1] + k.max[1]) / 2, -k.min[2]]);
+    };
+    let TA = tray(A, 1), TB = tray(B, -1);
+    if (art && S.textOn === 'base') TA = TA.subtract(art.mirror([1, 0]).extrude(S.textDepth + 1).translate([0, 0, -1]));
+    push('giesskasten-1', 'Gießkasten für Gipshälfte 1', 'wall', TA.translate([-W2 / 2, 0, 0])); push('giesskasten-2', 'Gießkasten für Gipshälfte 2', 'wall', TB.translate([W2 / 2, 0, 0]));
+    const back = (h, s) => { const m = h.rotate([s > 0 ? 90 : -90, 0, 0]), k = m.boundingBox(); return m.translate([-(k.min[0] + k.max[0]) / 2 + (s > 0 ? -W2 / 2 : W2 / 2), -(k.min[1] + k.max[1]) / 2 + Math.max(z1 - z0, 10) + 25, -k.min[2]]); };
+    push('gipshaelfte-1', 'Gipshälfte 1 (zum Abformen in Silikon)', 'frame', back(A, 1)); push('gipshaelfte-2', 'Gipshälfte 2 (zum Abformen in Silikon)', 'frame', back(B, -1));
+    push('modell', 'Modell', 'model', model.translate([0, -(z1 - z0) / 2 - 40 - (bb.max[1] - bb.min[1]) / 2, 0]));
+    return finish({ cast: A.volume() + B.volume(), undercut: undercut(voxelize(pos, bb, 2, 60), planes[0].angle, p.c) });
+  }
+
+  /* ----- Luftblasen unter dem Modell ----- */
+  let g = null, traps = 0, pillars = null;
+  if (poured && S.pillars) {
+    progress('Luftblasen suchen');
+    const gg = grid(5), A = gg.nx * gg.ny, room = new Uint8Array(gg.s.length), kz = Math.ceil((0.01 - gg.oz) / gg.h);
+    for (let i = kz * A; i < room.length; i++) room[i] = gg.s[i] ? 0 : 1;
+    const l = pockets(gg, room, (c, z) => z === gg.nz - 1, 1).slice(0, 12); traps = l.length;
+    if (l.length) {
+      pillars = M.union(l.map(q => { let i = q.i; while (i >= kz * A && room[i]) i -= A; const lo = i >= kz * A ? gg.oz + Math.floor(i / A) * gg.h - 1 : 0, r = Math.min(4, Math.max(1.5, Math.sqrt(q.area / Math.PI))); return M.cylinder(q.z + 2 * gg.h - lo, r, r, 32).translate([q.x, q.y, lo]); }));
+      model = model.add(pillars); pos = soup(model);
+      warn.push(`${l.length === 1 ? 'Eine Luftfalle' : l.length + ' Luftfallen'} unter dem Modell gefunden und mit Stützen verschlossen. Die Stützen am Abguss abschneiden.`);
+    }
+  }
+
+  /* ----- Kern für Gefäße ----- */
+  let coreCut = null, core = null;
+  const cavity = pad => { const gg = grid(pad), c = cavityOf(gg); if (c.volume < 200) { warn.push('Kein nach oben offener Hohlraum gefunden, deshalb gibt es keinen Kern. Das Gefäß muss mit der Öffnung nach oben stehen.'); return null; } return { gg, c }; };
+
+  let inner, outer, out2 = null, in2 = null, z0, z1, padShape = null, silicone = null, fillZ = 0, plateHint = null;
+  const flanges = [], spots = [], cuts = [], adds = [], bars = [];
+  const rows = (lo, hi) => {
     const len = hi - lo, e = Math.min(9, len / 4), n = Math.max(len > 34 ? 2 : 1, Math.round((len - 2 * e) / S.spacing) + 1), bolt = [], pin = [];
     if (n === 1) { bolt.push((lo + hi) / 2); if (len > 26) pin.push(lo + 5, hi - 5); return { bolt, pin }; }
     for (let i = 0; i < n; i++) bolt.push(lo + e + (len - 2 * e) * i / (n - 1));
@@ -239,7 +507,7 @@ export async function generate(pos, settings, progress = () => {}) {
     return { bolt, pin };
   };
 
-  if (S.mode === 'shell') {
+  if (mode === 'shell') {
     progress('Schale berechnen');
     g = grid(t + w + fw + 3);
     const { nx, ny, nz, h } = g, F = g.s.slice(), A = nx * ny;
@@ -252,30 +520,46 @@ export async function generate(pos, settings, progress = () => {}) {
     inner = level(t, 1, -LIP - 1.5); progress('Außenwand berechnen'); outer = level(t + w, 1, -LIP - 1); const wide = level(t + w + fw, 1.8, -LIP - 1);
     z0 = -LIP; z1 = top + t + w; fillZ = top + t;
     padShape = inner.slice(-LIP + 0.5);
+    if (S.lock === 'bar' && planes.length) warn.push('Eine durchgehende Leiste gibt es bei der Stützschale nicht, sie bekommt Zapfen.');
     const far = Math.hypot(nx, ny) * h;
     for (const p of planes) {
       flanges.push(slab(p, -far, far, z0 - 2, z1 + fw + 5, ft).intersect(wide));
       const { bolt, pin } = rows(0, Math.max(12, top * 0.8));
       const put = (z, kind) => { for (const s of [1, -1]) for (let r = far / 2; r > 0; r -= 0.25) { const q = at(p, s * r, z); if (d(q[0], q[1], z) <= t + w + fw / 2) { spots.push({ p, s, u: s * r, z, kind }); break; } } };
-      bolt.forEach(z => put(z, 'bolt')); pin.forEach(z => put(z, 'pin'));
+      bolt.forEach(z => put(z, 'bolt')); if (S.lock !== 'none') pin.forEach(z => put(z, 'pin'));
     }
   } else {
     progress('Umriss berechnen');
-    const direct = S.mode === 'direct', o2 = outlineOf(W, model, S, bb, direct ? S.gap : t);
-    let in2 = o2, out2 = direct ? o2 : o2.offset(w, 'Round', 2, 64);
-    if (direct) {
-      z0 = S.pour === 'bottom' ? 0 : -S.gap; z1 = top + S.gap;
-      outer = out2.extrude(z1 - z0).translate([0, 0, z0]); inner = model;
+    const o2 = outlineOf(W, model, S, bb, mode === 'skin' ? t + S.skin : t);
+    in2 = o2; out2 = directLike ? o2 : o2.offset(w, 'Round', 2, 64);
+    if (directLike) {
+      const open = mode === 'skin' || S.pour === 'bottom';
+      z0 = open ? 0 : -t; z1 = top + t + (mode === 'skin' ? S.skin : 0);
+      outer = out2.extrude(z1 - z0).translate([0, 0, z0]);
+      if (mode === 'skin') { progress('Hautstärke berechnen'); const gs = grid(S.skin + 4); inner = iso(W, gs, signed(gs, gs.s), -S.skin).trimByPlane([0, 0, 1], -1); inner = inner.add(round(inner.slice(0.2)).extrude(1.2).translate([0, 0, -1])); }
+      else inner = model;
+      if (S.core && mode === 'direct') {
+        const k = cavity(t + 6);
+        if (k) {
+          progress('Kern formen');
+          const K = iso(W, k.gg, signed(k.gg, k.c.mask), -1.2 * k.gg.h).trimByPlane([0, 0, -1], -(k.c.rim + 1)), col = round(K.slice(k.c.rim - 0.5)), cap = col.offset(6, 'Round', 2, 48);
+          coreCut = K.add(col.offset(S.tol, 'Round', 2, 48).extrude(z1 - k.c.rim + 2).translate([0, 0, k.c.rim - 0.5]));
+          core = K.add(col.extrude(z1 - k.c.rim + 0.6).translate([0, 0, k.c.rim - 0.5])).subtract(model).add(cap.extrude(4).translate([0, 0, z1]));
+          const bits = core.decompose(); if (bits.length > 1) core = bits.sort((a, b) => b.volume() - a.volume())[0];
+          if (S.pour === 'top') warn.push('Mit Kern füllst du besser durch die offene Unterseite, der Trichter würde den Kern durchbohren.');
+        }
+      }
     } else {
-      const K = { off: null, grip: [0.2, 30], balance: [0.35, 22], save: [0.5, 15] }[S.channels];
+      z0 = -LIP; fillZ = top + t; z1 = fillZ + RIM;
+      const K = { off: null, grip: [0.2, 30], balance: [0.35, 22], save: [0.5, 15], custom: [Math.min(0.7, S.ribD / t), S.ribGap, S.ribW / 2] }[S.channels];
       if (K) {
-        const loop = o2.toPolygons().sort((a, b) => area(b) - area(a))[0], ribs = [], dep = K[0] * t, r = dep * 1.2;
+        const loop = o2.toPolygons().sort((a, b) => area(b) - area(a))[0], ribs = [], dep = K[0] * t, r = Math.max(K[2] || dep * 1.2, dep * 0.6), sink = Math.max(-dep * 0.4, r - dep);
         let len = 0; for (let i = 0; i < loop.length; i++) { const b = loop[(i + 1) % loop.length]; len += Math.hypot(b[0] - loop[i][0], b[1] - loop[i][1]); }
         const n = Math.max(3, Math.round(len / Math.max(K[1], 2.4 * r))), step = len / n; let next = step / 2, run = 0;
         for (let i = 0; i < loop.length; i++) {
           const a = loop[i], b = loop[(i + 1) % loop.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!L) continue;
           while (next <= run + L) {
-            const k = (next - run) / L, nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L, q = [a[0] + (b[0] - a[0]) * k + nx * (r - dep), a[1] + (b[1] - a[1]) * k + ny * (r - dep)];
+            const k = (next - run) / L, nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L, q = [a[0] + (b[0] - a[0]) * k + nx * sink, a[1] + (b[1] - a[1]) * k + ny * sink];
             if (planes.every(p => Math.abs(q[0] * p.n[0] + q[1] * p.n[1] - p.c) > r + 2)) ribs.push(CS.circle(r, 40).translate(q));
             next += step;
           }
@@ -283,11 +567,32 @@ export async function generate(pos, settings, progress = () => {}) {
         }
         if (ribs.length) in2 = o2.subtract(CS.union(ribs));
       }
-      z0 = -LIP; fillZ = top + t; z1 = fillZ + RIM;
       outer = out2.extrude(z1 - z0).translate([0, 0, z0]);
       inner = in2.extrude(z1 - z0 + 2).translate([0, 0, z0 - 1]);
+      if (K && S.ribsH) {   // waagerechte Rippen mit 45°-Flanken, ohne Stützen druckbar
+        const dep = Math.min(K[0] * t, 5), n = Math.max(1, Math.floor(fillZ / Math.max(K[1] * 1.3, 2 * dep + 6))), rings = [];
+        for (let i = 1; i <= n; i++) for (let k = -dep; k < dep - 0.01; k += 0.5) { const e = dep - Math.abs(k + 0.25); if (e > 0.1) rings.push(o2.offset(0.5, 'Round').subtract(o2.offset(-e, 'Round', 2, 48)).extrude(0.51).translate([0, 0, fillZ * i / (n + 1) + k])); }
+        inner = inner.subtract(M.union(rings));
+      }
       padShape = in2;
-      cuts.push(in2.offset(0.5, 'Round', 2, 32).extrude(0.6).translate([0, 0, fillZ - 0.3]));   // Füllstandsrille
+      if (mode !== 'tray') cuts.push(in2.offset(0.5, 'Round', 2, 32).extrude(0.6).translate([0, 0, fillZ - 0.3]));   // Füllstandsrille
+      else cuts.push(in2.offset(0.5, 'Round', 2, 32).extrude(0.6).translate([0, 0, fillZ - 0.3]));
+      if (S.core && (mode === 'box' || mode === 'multi')) {
+        const k = cavity(t + 6);
+        if (k) {
+          progress('Kern formen');
+          core = iso(W, k.gg, signed(k.gg, k.c.mask), t * S.coreGap / 100).trimByPlane([0, 0, -1], -(k.c.rim - 1));
+          const col = core.isEmpty() ? null : round(core.slice(k.c.rim - 1.5));
+          if (!col || col.isEmpty() || core.volume() < 100) { core = null; warn.push('Der Hohlraum ist zu eng für einen Kern. Silikonstärke im Hohlraum verkleinern.'); }
+          else {
+            const c = col.bounds(), a = planes.length ? planes[0].angle + 90 : 0, cx = (c.min[0] + c.max[0]) / 2, cy = (c.min[1] + c.max[1]) / 2;
+            // Steg liegt oben auf der Wand, zwei Nasen halten ihn innen in Position
+            const R = 600, strip = CS.square([R, 16], true).rotate(a).translate([cx, cy]), bar = out2.offset(3, 'Round', 2, 32).intersect(strip), nose = round(o2.offset(-S.tol, 'Round', 2, 32)).subtract(o2.offset(-3, 'Round', 2, 32)).intersect(CS.square([R, 12], true).rotate(a).translate([cx, cy])).intersect(in2.offset(-S.tol, 'Round', 2, 32));
+            core = M.union([core, col.extrude(z1 - k.c.rim + 2).translate([0, 0, k.c.rim - 1.5]), bar.extrude(4).translate([0, 0, z1]), nose.extrude(3.01).translate([0, 0, z1 - 3])]);
+            const bits = core.decompose(); if (bits.length > 1) core = bits.sort((x, y) => y.volume() - x.volume())[0];
+          }
+        }
+      }
     }
     for (const p of planes) {
       const b = out2.rotate(-p.angle).intersect(CS.square([1e4, 0.2], true).translate([0, p.c])).bounds();
@@ -295,91 +600,156 @@ export async function generate(pos, settings, progress = () => {}) {
       const a0 = b.min[0], a1 = b.max[0];
       flanges.push(slab(p, a0 - fw, a1 + fw, z0, z1, ft));
       const { bolt, pin } = rows(z0, z1);
-      for (const [s, u] of [[1, a1 + fw / 2], [-1, a0 - fw / 2]]) { bolt.forEach(z => spots.push({ p, s, u, z, kind: 'bolt' })); pin.forEach(z => spots.push({ p, s, u, z, kind: 'pin' })); }
+      for (const [s, u] of [[1, a1 + fw / 2], [-1, a0 - fw / 2]]) {
+        bolt.forEach(z => spots.push({ p, s, u, z, kind: 'bolt' })); if (S.lock === 'pin') pin.forEach(z => spots.push({ p, s, u, z, kind: 'pin' }));
+        if (S.lock === 'bar') bars.push({ p, u: s > 0 ? a1 + 0.6 + S.lockW / 2 : a0 - 0.6 - S.lockW / 2, z: (z0 + z1) / 2 });
+      }
     }
   }
 
   // Einguss und Entlüftung
-  if (S.mode === 'shell' || (S.mode === 'direct' && S.pour === 'top')) {
+  const topPour = mode === 'shell' || mode === 'skin' || (mode === 'direct' && S.pour === 'top');
+  if (topPour) {
     progress('Einguss setzen');
     g = g || grid(3);
-    const pk = peaks(g, null, 12, 6), P = pk[0], r = S.funnel / 2, shell = S.mode === 'shell';
+    const pk = peaks(g, null, 12, 6), P = pk[0], r = S.funnel / 2, shell = mode === 'shell';
     if (P) {
-      const under = shell ? P.z + t - 2 : P.z - 1.5, roof = shell ? P.z + t + w : z1, R = r * 2, hh = Math.max(12, R);
-      const neck = shell ? r : Math.min(r, 6);
-      adds.push(M.cylinder(3 + hh, neck + 2, R + 2, 64).translate([P.x, P.y, roof - 3]));
-      cuts.push(M.cylinder(roof - under + 0.02, neck, neck, 64).translate([P.x, P.y, under]), M.cylinder(hh + 0.02, neck, R, 64).translate([P.x, P.y, roof]));
-      if (S.vents) for (const q of pk.slice(1)) if (Math.hypot(q.x - P.x, q.y - P.y) > R + 5) cuts.push(M.cylinder(400, 1, 1, 16).translate([q.x, q.y, shell ? q.z + t - 3 : q.z - 1]));
+      const fx = P.x + S.funnelX, fy = P.y + S.funnelY; let hz = P.z;
+      if (S.funnelX || S.funnelY) { const i = Math.round((fy - g.oy) / g.h) * g.nx + Math.round((fx - g.ox) / g.h); hz = -1; for (let z = g.nz - 1; z >= 0; z--) if (g.s[z * g.nx * g.ny + i]) { hz = g.oz + z * g.h; break; } if (hz < 0) { hz = P.z; warn.push('Der Trichter liegt neben dem Modell. Bitte die Verschiebung verkleinern.'); } }
+      const ex = mode === 'skin' ? S.skin : 0, under = shell ? hz + t - 2 : hz + ex - 1.5, roof = shell ? P.z + t + w : z1, R = r * 2, hh = Math.max(12, R), neck = shell ? r : Math.min(r, 6);
+      adds.push(M.cylinder(3 + hh + (shell ? roof - under - 3 : 0), neck + 2, R + 2, 64).translate([fx, fy, shell ? under : roof - 3]));
+      let bore = M.cylinder(roof - under + 0.02, neck, neck, 64).translate([fx, fy, under]); if (mode === 'skin') bore = bore.subtract(model);
+      cuts.push(bore, M.cylinder(hh + 0.02, neck, R, 64).translate([fx, fy, roof]));
+      if (S.vents) {
+        const away = q => Math.hypot(q.x - fx, q.y - fy) > R + 4;
+        if (shell || mode === 'skin') for (const q of pk) { if (away(q)) cuts.push(M.cylinder(400, 1, 1, 16).translate([q.x, q.y, shell ? q.z + t - 3 : q.z + ex - 0.6])); }
+        else {
+          const gx = (fx - g.ox) / g.h, gy = (fy - g.oy) / g.h, rr = Math.max(1.5, neck / g.h);
+          for (const q of pockets(g, g.s, (c, z) => Math.abs(z - (hz - g.oz) / g.h) < 2 && Math.hypot(c % g.nx - gx, Math.floor(c / g.nx) - gy) <= rr, 1).slice(0, 8)) if (away(q)) { cuts.push(M.cylinder(400, 1, 1, 16).translate([q.x, q.y, q.z - 1])); traps++; }
+        }
+      }
     }
+  } else if (mode === 'direct' && S.vents) {
+    g = g || grid(3); const A = g.nx * g.ny, kz = Math.ceil((0.01 - g.oz) / g.h);
+    for (const q of pockets(g, g.s, (c, z) => z <= kz, -1).slice(0, 8)) { cuts.push(M.cylinder(q.z + 1.5 + 5, 1, 1, 16).translate([q.x, q.y, -5])); traps++; }
+    if (traps) warn.push(`${traps === 1 ? 'Eine Luftfalle' : traps + ' Luftfallen'} gefunden und mit Entlüftungskanälen versehen.`);
   }
 
-  progress('Teile verschrauben');
+  progress('Teile verbinden');
   if (S.clamp === 'screw') for (const s of spots) if (s.kind === 'bolt') cuts.push(across(s.p, at(s.p, s.u, s.z), S.screw / 2, ft + 3));
   let body = M.union([outer, ...flanges, ...adds]);
-  // Flansch-Platten reichen durch die Mitte: Innenraum immer zuletzt abziehen
+  if (art && S.textOn === 'wall') body = stamp(body);
+  if (coreCut) cuts.push(coreCut);
   body = body.subtract(M.union([inner, ...cuts]));
-  if (S.mode === 'shell') body = body.trimByPlane([0, 0, 1], -LIP);   // ein sauberer Schnitt statt vieler deckungsgleicher Flächen
-  if (S.mode === 'direct') { // nur Hohlraum innerhalb der Form
-    if (body.isEmpty()) throw new Error('Die Form ist leer. Bitte Abstand vergrößern.');
-  }
+  if (mode === 'shell') body = body.trimByPlane([0, 0, 1], -LIP);   // ein sauberer Schnitt statt vieler deckungsgleicher Flächen
+  if (body.isEmpty()) throw new Error('Die Form ist leer. Bitte Abstand vergrößern.');
 
   progress('Teilen');
-  let pieces = [{ m: body, s: [] }];
-  for (const p of planes) pieces = pieces.flatMap(q => { const [a, b] = q.m.splitByPlane([p.n[0], p.n[1], 0], p.c); return [{ m: a, s: [...q.s, 1] }, { m: b, s: [...q.s, -1] }]; }).filter(q => q.m.volume() > 1);
-  const pins = spots.filter(s => s.kind === 'pin');
+  const split = (m, min) => { let l = [{ m, s: [] }]; for (const p of planes) l = l.flatMap(q => { const [a, b] = q.m.splitByPlane([p.n[0], p.n[1], 0], p.c); return [{ m: a, s: [...q.s, 1] }, { m: b, s: [...q.s, -1] }]; }); return l.filter(q => q.m.volume() > min); };
+  const dirOf = s => { const d = [0, 0]; planes.forEach((p, k) => { d[0] += p.n[0] * s[k]; d[1] += p.n[1] * s[k]; }); const l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, 0]; };
+  const hits = (q, c, i) => !planes.some((o, k) => k !== i && (c[0] * o.n[0] + c[1] * o.n[1] - o.c) * q.s[k] <= 0);
+  const pinR = Math.min(S.lockW / 2, fw / 2 - 1), pinL = Math.min(S.lockD, ft - 0.8);
+  const pieces = split(body, 1);
   for (const q of pieces) {
     const add = [], sub = [];
-    for (const s of pins) {
-      const i = planes.indexOf(s.p), c = at(s.p, s.u, s.z);
-      if (planes.some((o, k) => k !== i && (c[0] * o.n[0] + c[1] * o.n[1] - o.c) * q.s[k] <= 0)) continue;
+    for (const s of spots) if (s.kind === 'pin') {
+      const i = planes.indexOf(s.p), c = at(s.p, s.u, s.z); if (!hits(q, c, i)) continue;
       // Zapfen sitzt auf der +Seite und ragt in die −Seite
-      const tip = (r, L) => M.cylinder(L + 1, r, r - 0.4, 32).rotate([90, 0, s.p.angle]).translate([c[0] + s.p.n[0], c[1] + s.p.n[1], c[2]]);
-      if (q.s[i] > 0) add.push(tip(PIN_R, PIN_L)); else sub.push(tip(PIN_R + S.tol, PIN_L + 0.4));
+      const tip = (r, L) => M.cylinder(L + 1, r, Math.max(0.6, r - 0.4), 32).rotate([90, 0, s.p.angle]).translate([c[0] + s.p.n[0], c[1] + s.p.n[1], c[2]]);
+      if (q.s[i] > 0) add.push(tip(pinR, pinL)); else sub.push(tip(pinR + S.tol, pinL + 0.4));
+    }
+    for (const b of bars) {   // Leiste mit schrägen Flanken über die ganze Höhe
+      const i = planes.indexOf(b.p); if (!hits(q, at(b.p, b.u, 0), i)) continue;
+      const L = z1 - z0 - 6, rail = (e, d) => CS.ofPolygons([[[-S.lockW / 2 - e, 1], [-S.lockW / 2 - e, 0], [-S.lockW / 4 - e, -d], [S.lockW / 4 + e, -d], [S.lockW / 2 + e, 0], [S.lockW / 2 + e, 1]].reverse().map(p => p)].map(p => area(p) < 0 ? p.reverse() : p)).extrude(L + 2 * e).translate([b.u, b.p.c, z0 + 3 - e]).rotate([0, 0, b.p.angle]);
+      if (q.s[i] > 0) add.push(rail(0, pinL)); else sub.push(rail(S.tol, pinL + 0.4));
     }
     if (add.length) q.m = M.union([q.m, ...add]);
     if (sub.length) q.m = q.m.subtract(M.union(sub));
-    const bits = q.m.decompose(); if (bits.length > 1) q.m = M.compose(bits.filter(b => b.volume() < 0 || b.volume() > 20));   // Krümel weg, Hohlräume (negativ) bleiben
+    const bits = q.m.decompose(), lim = q.m.volume() / 100;   // abgetrennte Späne weglassen
+    if (bits.length > 1) q.m = M.compose(bits.filter(b => b.volume() < -0.01 || b.volume() > lim));
   }
 
-  const parts = [], push = (id, name, kind, m, dir = [0, 0, 0], count = 1) => {
-    if (m.isEmpty()) return;
-    const me = m.getMesh(), b = m.boundingBox();
-    parts.push({ id, name, kind, dir, count, volume: m.volume(), size: [0, 1, 2].map(i => b.max[i] - b.min[i]), pos: me.vertProperties, np: me.numProp, tri: me.triVerts });
-  };
-  pieces.forEach((q, i) => {
-    let d = [0, 0]; planes.forEach((p, k) => { d[0] += p.n[0] * q.s[k]; d[1] += p.n[1] * q.s[k]; }); const l = Math.hypot(...d) || 1;
-    push('wand-' + (i + 1), (S.mode === 'direct' ? 'Formhälfte ' : S.mode === 'shell' ? 'Schale ' : 'Wand ') + (i + 1), 'wall', q.m, [d[0] / l, d[1] / l, 0]);
-  });
-  if (S.mode === 'direct' && planes.length !== 1) parts.forEach((p, i) => { p.name = 'Formteil ' + (i + 1); });
-
-  let siliconeVol = 0;
-  if (S.mode !== 'direct') {
-    progress('Grundplatte bauen');
-    const foot = S.mode === 'shell' ? body.slice(-LIP + 0.5) : body.slice(1), plate = CS.ofPolygons(foot.toPolygons().filter(p => area(p) > 0)).offset(3, 'Round', 2, 48);
-    let base = plate.extrude(S.base).translate([0, 0, -LIP - S.base]).add(padShape.offset(-S.tol, 'Round', 2, 48).extrude(LIP + 0.5).translate([0, 0, -LIP - 0.5]));
-    if (S.fused) base = base.add(model.trimByPlane([0, 0, 1], 0).translate([0, 0, -0.01]));
-    push('grundplatte', S.fused ? 'Grundplatte mit Modell' : 'Grundplatte', 'base', base, [0, 0, -1]);
-    silicone = inner.trimByPlane([0, 0, 1], 0).trimByPlane([0, 0, -1], -fillZ).subtract(model);
-    siliconeVol = silicone.volume();
-    push('silikon', 'Silikonform', 'silicone', silicone);
-  }
-  let clamps = 0;
-  if (S.clamp === 'clip' && S.mode !== 'shell') {
-    const list = spots.filter(s => s.kind === 'bolt'); clamps = list.length;
+  const clampsOut = () => {
+    if (S.clamp !== 'clip' || mode === 'shell') return 0;
+    const list = spots.filter(s => s.kind === 'bolt'); if (!list.length) return 0;
     const H = 14, th = 3, gi = ft + S.tol / 2, L = fw - 1;
     const clip = CS.ofPolygons([[[0, -gi - th], [L + th, -gi - th], [L + th, gi + th], [0, gi + th], [0, gi], [L, gi], [L, -gi], [0, -gi]]]).extrude(H, 0, 0, [1, 1], true);
-    if (clamps) {
-      push('klammer', 'Klammer', 'clamp', clip.translate([0, 0, H / 2]), [0, 0, 0], clamps);
-      const all = M.compose(list.map(s => { const c = at(s.p, s.u - s.s * (fw / 2 - 1), s.z); return clip.rotate([0, 0, s.p.angle + (s.s < 0 ? 180 : 0)]).translate(c); }));
-      push('klammern-ansicht', 'Klammern', 'clampview', all);
-    }
+    push('klammer', 'Klammer', 'clamp', clip.translate([0, 0, H / 2]), [0, 0, 0], list.length);
+    push('klammern-ansicht', 'Klammern', 'clampview', M.compose(list.map(s => clip.rotate([0, 0, s.p.angle + (s.s < 0 ? 180 : 0)]).translate(at(s.p, s.u - s.s * (fw / 2 - 1), s.z)))));
+    return list.length;
+  };
+  const screws = S.clamp === 'screw' ? spots.filter(s => s.kind === 'bolt').length : 0;
+  const baseText = (m, zb) => art && S.textOn === 'base' ? m.subtract(art.mirror([1, 0]).extrude(Math.min(S.textDepth, S.base - 0.6) + 1).translate([0, 0, zb - 1])) : m;
+
+  /* ----- Wanne: alles in einem Teil ----- */
+  if (mode === 'tray') {
+    let tray = body.add(out2.extrude(S.base).translate([0, 0, -LIP - S.base])).add(in2.offset(0.5, 'Round').extrude(LIP).translate([0, 0, -LIP]));
+    tray = baseText(tray.add(onto(model)), -LIP - S.base);
+    silicone = reach(inner.trimByPlane([0, 0, 1], 0).trimByPlane([0, 0, -1], -fillZ).subtract(model));
+    push('wanne', 'Wanne mit Modell', 'wall', tray); push('silikon', 'Silikonform', 'silicone', silicone, [0, 0, 1.4]);
+    return finish({ silicone: silicone.volume(), traps });
   }
-  push('modell', 'Modell', 'model', model);
-  let uc = null;
-  if (S.mode === 'direct' && planes.length === 1) { uc = undercut(voxelize(pos, bb, 2, 60), S.planes[0].angle, S.planes[0].offset); }
-  if (S.mode === 'direct' && !planes.length) warn.push('Ohne Trennebene lässt sich das Gussteil nur entnehmen, wenn das Modell nach oben schmaler wird.');
-  if (S.mode === 'box' && !planes.length) warn.push('Ohne Trennebene ist die Wand ein geschlossener Ring. Das Silikon muss nach oben herausgedrückt werden.');
-  return { parts, warn, repaired, stats: { silicone: siliconeVol, cast: model.volume(), screws: S.clamp === 'screw' ? spots.filter(s => s.kind === 'bolt').length : 0, clamps, undercut: uc, fill: fillZ, height: top } };
+
+  pieces.forEach((q, i) => push('wand-' + (i + 1), (mode === 'direct' ? (planes.length === 1 ? 'Formhälfte ' : 'Formteil ') : mode === 'skin' ? 'Außenform ' : mode === 'shell' ? 'Schale ' : 'Wand ') + (i + 1), 'wall', q.m, dirOf(q.s)));
+
+  if (mode === 'skin') {
+    // Kern mit Platte; ein Rand hält die Außenform mittig, damit die Haut überall gleich dick wird
+    const foot = round(body.slice(1)), rim = foot.offset(S.tol + 2.4, 'Round', 2, 48).subtract(foot.offset(S.tol, 'Round', 2, 48));
+    let k = foot.offset(S.tol + 2.4, 'Round', 2, 48).extrude(S.base).translate([0, 0, -S.base]).add(rim.extrude(5.01).translate([0, 0, -0.01])).add(onto(model));
+    push('kern', 'Kern mit Platte', 'base', baseText(k, -S.base), [0, 0, -1]);
+    const haut = inner.trimByPlane([0, 0, 1], 0).subtract(model); push('haut', 'Haut', 'silicone', haut);
+    push('modell', 'Modell', 'model', model);
+    return finish({ cast: haut.volume(), screws, clamps: clampsOut(), traps });
+  }
+  if (mode === 'direct') {
+    if (core) push('kern', 'Kern', 'core', core, [0, 0, 1.6]);
+    push('modell', 'Modell', 'model', model);
+    const uc = planes.length === 1 ? undercut(voxelize(pos, bb, 2, 60), S.planes[0].angle, S.planes[0].offset) : null;
+    if (!planes.length) warn.push('Ohne Trennebene lässt sich das Gussteil nur entnehmen, wenn das Modell nach oben schmaler wird.');
+    return finish({ screws, clamps: clampsOut(), undercut: uc, traps });
+  }
+
+  /* ----- Grundplatte, Silikon, Zubehör ----- */
+  progress('Grundplatte bauen');
+  const foot = mode === 'shell' ? body.slice(-LIP + 0.5) : S.wings ? body.slice(1) : out2, plate = round(foot).offset(S.wings ? 3 : 1, 'Round', 2, 48);
+  let base = plate.extrude(S.base).translate([0, 0, -LIP - S.base]).add(padShape.offset(-S.tol, 'Round', 2, 48).extrude(LIP + 0.5).translate([0, 0, -LIP - 0.5]));
+  let master = model;
+  if (S.fused) base = base.add(onto(model));
+  else if (S.baseKeys) {
+    // zwei Stifte an den am weitesten entfernten Stellen der Standfläche
+    const r = S.keyD / 2, zone = model.slice(0.2).offset(-r - 1.5, 'Round', 2, 32), pts = zone.isEmpty() ? [] : zone.toPolygons().flat(); let a = pts[0], b = pts[0];
+    for (let k = 0; k < 4 && pts.length; k++) { b = pts.reduce((m, p) => Math.hypot(p[0] - a[0], p[1] - a[1]) > Math.hypot(m[0] - a[0], m[1] - a[1]) ? p : m, a); [a, b] = [b, a]; }
+    const l = !pts.length ? [] : Math.hypot(a[0] - b[0], a[1] - b[1]) > 3 * r ? [a, b] : [a], H = Math.min(5, top * 0.4);
+    if (!l.length) warn.push('Die Standfläche ist zu klein für Haltestifte.');
+    else { base = base.add(M.union(l.map(p => M.cylinder(H + 1, r, r - 0.3, 32).translate([p[0], p[1], -1])))); master = model.subtract(M.union(l.map(p => M.cylinder(H + 1.4, r + S.tol, r + S.tol - 0.3, 32).translate([p[0], p[1], -1])))); }
+  }
+  push('grundplatte', S.fused ? 'Grundplatte mit Modell' : 'Grundplatte', 'base', baseText(base, -LIP - S.base), [0, 0, -1]);
+  silicone = inner.trimByPlane([0, 0, 1], 0).trimByPlane([0, 0, -1], -fillZ).subtract(core ? model.add(core) : model); silicone = reach(silicone);
+  const siliconeVol = silicone.volume(), siliconeParts = [];
+  if (core) push('kern', 'Kern mit Steg', 'core', core, [0, 0, 1.6]);
+
+  if (mode === 'multi' && planes.length) {
+    progress('Silikonteile bilden');
+    const gg = grid(t + 4), f = signed(gg, gg.s), dist = polyDist(in2), r = Math.min(4, Math.max(1.8, t / 3.6)), keys = planes.map(p => keySpots(gg, f, p, r, (x, y, z) => Math.min(dist(x, y), fillZ - z)));
+    if (keys.some(k => k.length < 2)) warn.push('Für Passmarken ist wenig Platz. Eine größere Silikonstärke hilft.');
+    if (core) for (const l of keys) for (let i = l.length - 1; i >= 0; i--) if (!M.sphere(r + 1, 16).translate(l[i].q).intersect(core).isEmpty()) l.splice(i, 1);
+    const sil = split(silicone, 1), shrink = in2.offset(-S.tol, 'Round', 2, 48).extrude(fillZ + 2);
+    sil.forEach((q, n) => {
+      planes.forEach((p, i) => { for (const k of keys[i]) if (hits(q, k.q, i)) { const s = M.sphere(r, 40).scale([1, 1, 1]).translate(k.q); q.m = q.s[i] > 0 ? q.m.add(s.trimByPlane([-p.n[0], -p.n[1], 0], -p.c - 0.5)) : q.m.subtract(s); } });
+      q.m = crumbs(q.m); siliconeParts.push(q.m.volume()); push('silikon-' + (n + 1), 'Silikonteil ' + (n + 1), 'silicone', q.m, dirOf(q.s).map(x => x * 0.5));
+      if (n) { let h = q.m.intersect(shrink); if (clearFill) h = h.subtract(clearFill); push('platzhalter-' + (n + 1), 'Platzhalter für Silikonteil ' + (n + 1), 'filler', crumbs(h), dirOf(q.s).map(x => x * 0.5)); }
+    });
+  } else push('silikon', 'Silikonform', 'silicone', silicone);
+  if (mode === 'multi' && !planes.length) warn.push('Für eine mehrteilige Silikonform braucht es mindestens eine Trennebene.');
+
+  if (S.frame && mode !== 'shell') {   // wiederverwendbarer Stützkasten: Silikonform kommt umgedreht hinein, Gießöffnung oben
+    const b = out2.bounds(), i2 = in2.mirror([0, 1]).offset(S.tol + 0.2, 'Round', 2, 48), o = round(i2).offset(w, 'Round', 2, 48), H = fillZ * 0.85;
+    push('stuetzkasten', 'Stützkasten zum Gießen', 'frame', o.extrude(H + S.base).subtract(i2.extrude(H + 1).translate([0, 0, S.base])).translate([b.max[0] - b.min[0] + 2 * fw + 25, 0, -LIP - S.base]));
+  }
+  const clamps = clampsOut();
+  push('modell', 'Modell', 'model', master);
+  if (mode === 'box' && !planes.length) warn.push('Ohne Trennebene ist die Wand ein geschlossener Ring. Das Silikon muss nach oben herausgedrückt werden.');
+  return finish({ silicone: siliconeVol, siliconeParts, screws, clamps, fill: fillZ, traps });
 }
 
 /* ---------- Beispielmodell: kleiner Kauz ---------- */

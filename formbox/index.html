@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Formbox</title>
-<meta name="claude:search" content="Formbox ist ein Generator für 3D-druckbare Gießformen. Man lädt ein STL-, OBJ- oder 3MF-Modell, stellt Wandabstand, Trennebenen, Flansche, Trichter und Klammern ein und lädt die fertigen Teile als STL herunter. Links eine 3D-Ansicht auf rosa Grund, rechts die Einstellungen und ein Silikonrechner. Auch: mold box generator, Silikonform-Generator, ähnlich Moldboxer.">
+<meta name="claude:search" content="Formbox ist ein Generator für 3D-druckbare Gießformen. Man lädt ein 3D-Modell, wählt eines von neun Verfahren (Gießkasten, mehrteiliges Silikon, Direktform, Gipsform, Haut, Halterung und mehr), stellt Trennebenen, Rippen und Verschluss ein und lädt die fertigen Teile als STL herunter. Links eine 3D-Ansicht auf rosa Grund, rechts die Einstellungen und ein Silikonrechner. Auch: mold box generator, Silikonform-Generator, ähnlich Moldboxer.">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
@@ -15,7 +15,7 @@
     <header>
       <h1>Formbox</h1>
       <button id="open" class="solid">Modell öffnen</button>
-      <input id="file" type="file" accept=".stl,.obj,.3mf" hidden>
+      <input id="file" type="file" accept=".stl,.obj,.3mf,.ply,.glb" hidden>
       <button id="sample">Beispiel</button>
       <p id="status" role="status">Beispiel wird geladen …</p>
     </header>

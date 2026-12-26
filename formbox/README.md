@@ -14,24 +14,34 @@ Zum Veröffentlichen den Ordner auf einen beliebigen statischen Webspace legen (
 
 | Verfahren | Ergebnis |
 | --- | --- |
-| Gießkasten | Offener Kasten um das Modell (Umriss folgt dem Modell, Rechteck oder rund) mit Grundplatte |
-| Stützschale | Folgt dem Modell in 3D, mit Trichter und Entlüftung, spart am meisten Silikon |
-| Direktform | Die Druckteile sind selbst die Form, ohne Silikon |
+| Gießkasten | Offener Kasten um das Modell mit Grundplatte, auf Wunsch mit Kern für Gefäße |
+| Wanne | Ein Teil mit fest gedrucktem Modell |
+| Stützschale | Folgt dem Modell in 3D, mit Trichter und Entlüftung |
+| Silikon mehrteilig | Kasten, Grundplatte und druckbare Platzhalter, mit Passmarken im Silikon |
+| Direktform | Druckteile sind selbst die Form; Hinterschnitte lassen sich automatisch entfernen |
+| Haut | Außenform und Kern für dünne Häute (Masken) |
+| Gipsform | Zwei Gießkästen für eine Gipsform (Schlickerguss), mit Schwindungsausgleich |
+| Halterung | Aufnahme zum Bemalen, Löten, Bedrucken |
+| Schutzbox | Zweiteilige Box mit Falz und Rillen für Gummibänder |
 
-Dazu: bis zu 6 Trennebenen, Flansche mit Zapfen und Schrauben oder gedruckten Klammern, Rippen, Hinterschnitt-Prüfung,
-Rechner für Silikon und Gießmaterial. Import: STL, OBJ, 3MF. Export: STL je Teil oder alles als ZIP.
+Dazu: bis zu 6 Trennebenen, Zapfen oder Leisten, Schrauben oder gedruckte Klammern, Rippen (auch eigene und waagerechte),
+Stützen gegen Luftfallen, Abdichtung zur Platte, Haltestifte, Stützkasten, Text und Logo, Raster, Aushöhlen, Pflanzgefäß,
+Sockel, Angussstange, Rechner. Import: STL, OBJ, 3MF, PLY, GLB. Export: STL je Teil oder alles als ZIP.
 
 ## Aufbau
 
 - `geometry.js` – Geometriekern (manifold-3d für Boolesche Operationen, Abstandsfeld für die Schale)
+- `settings.js` – Voreinstellungen
 - `worker.js` – rechnet im Hintergrund
 - `app.js`, `index.html`, `style.css` – Oberfläche und 3D-Ansicht
 - `vendor/` – three.js, fflate (in three.js enthalten), manifold-3d, Schrift Familjen Grotesk; Lizenzen liegen dabei
 
 Test: `npm test`. Prüft für alle Verfahren, dass die Teile geschlossen sind und sich nicht überschneiden.
-Schneller auf mehrere Prozesse verteilt: `node test/geometry.test.js 1/3`, `2/3`, `3/3`.
+Einzelne Fälle: `NUR=Haut node test/geometry.test.js`, mit `V=1` samt Maßen aller Körper.
 
 ## Grenzen
 
 - Maße und Passungen sind gerechnet, noch nicht im Probedruck geprüft.
-- Mehrteilige Silikonformen (Silikonhälften mit Passmarken) und innere Kerne fehlen.
+- Trennebenen stehen immer senkrecht und sind eben.
+- Gipsformen sind zweiteilig; Hinterschnitte entfernt das Programm nur bei genau einer Trennebene.
+- Schalen, Kerne und Häute entstehen auf einem Voxelgitter: der Detailgrad bestimmt, wie fein sie dem Modell folgen.

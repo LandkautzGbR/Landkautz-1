@@ -6,13 +6,14 @@ const soup = m => { const g = m.getMesh(), o = new Float32Array(g.triVerts.lengt
 let bad = 0, nr = 0;
 const [part, of] = (process.argv[2] || '1/1').split('/').map(Number);   // Aufteilung auf mehrere Prozesse, z. B. 2/3
 async function run(name, pos, s, want = {}) {
-  if (nr++ % of !== part - 1) return;
+  if (process.env.NUR ? !name.includes(process.env.NUR) : nr++ % of !== part - 1) return;
   const t0 = Date.now(); let r;
   try { r = await generate(pos, { ...DEFAULTS, ...s }); } catch (e) { bad++; return console.log('FEHLER', name, e); }
   const ms = Date.now() - t0, err = [], m = {}, walls = r.parts.filter(p => p.kind === 'wall');
-  for (const p of r.parts) { m[p.id] = solid(p); if (m[p.id].status() !== 'NoError') err.push(p.id + ' ' + m[p.id].status()); if (p.kind === 'wall' && m[p.id].decompose().length > 1) err.push(p.id + ' zerfällt in ' + m[p.id].decompose().length); }
-  if (r.stats.silicone === 0 && m.modell && s.mode !== 'direct') err.push('kein Silikon');
-  const L = r.parts.filter(p => ['wall', 'base', 'silicone', 'model', 'clampview'].includes(p.kind) && !(s.fused && p.kind === 'model'));
+  for (const p of r.parts) { m[p.id] = solid(p); if (m[p.id].status() !== 'NoError') err.push(p.id + ' ' + m[p.id].status()); if (p.kind !== 'model' && p.kind !== 'clampview' && m[p.id].decompose().filter(x => x.volume() > 0.5).length > 1 && m[p.id].volume() > 0) err.push(p.id + ' zerfällt in ' + m[p.id].decompose().map(x => x.volume().toFixed(1))); }
+  if (r.stats.silicone === 0 && m.modell && !['direct', 'skin', 'slip', 'fixture', 'protect'].includes(s.mode)) err.push('kein Silikon');
+  if (process.env.V) for (const p of r.parts) for (const b of m[p.id].decompose()) { const x = b.boundingBox(); console.log(p.id, b.volume().toFixed(1), x.min.map(v => v.toFixed(1)) + '', x.max.map(v => v.toFixed(1)) + ''); }
+  const L = r.parts.filter(p => ['wall', 'base', 'silicone', 'model', 'clampview', 'core'].includes(p.kind) && !((s.fused || s.mode === 'skin') && p.kind === 'model'));
   for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { if (s.fused && [L[i].kind, L[j].kind].includes('base') && [L[i].kind, L[j].kind].includes('silicone')) continue; const v = m[L[i].id].intersect(m[L[j].id]).volume(); if (v > 3) err.push(`${L[i].id} ∩ ${L[j].id} = ${v.toFixed(1)} mm³`); }
   if (want.walls && walls.length !== want.walls) err.push(`${walls.length} Wände statt ${want.walls}`);
   if (want.repaired !== undefined && r.repaired !== want.repaired) err.push('repaired=' + r.repaired);
@@ -41,6 +42,38 @@ const isle = soup(W.Manifold.compose([W.Manifold.cube([10, 10, 10]).translate([-
 await run('Zwei Inseln', isle, { gap: 5 }, { walls: 2 });
 await run('Winzig', soup(W.Manifold.cylinder(6, 5, 5, 40)), { gap: 4 }, { walls: 2 });
 await run('Winzig Schale', soup(W.Manifold.cylinder(6, 5, 5, 40)), { gap: 4, mode: 'shell' }, { walls: 2 });
+
+/* ---------- weitere Verfahren und Werkzeuge ---------- */
+const M = W.Manifold, has = (...ids) => r => { const m = ids.filter(id => !r.parts.some(p => p.id === id)); return m.length && 'fehlt: ' + m; };
+const cup = soup(M.cylinder(50, 20, 26, 80).subtract(M.cylinder(50, 16, 22, 80).translate([0, 0, 5])));
+const table = soup(M.cube([40, 40, 6], true).translate([0, 0, 33]).add(M.cube([8, 8, 34], true).translate([0, 0, 17])).add(M.cube([40, 4, 10], true).translate([0, 18, 27])).add(M.cube([40, 4, 10], true).translate([0, -18, 27])).add(M.cube([4, 40, 10], true).translate([18, 0, 27])).add(M.cube([4, 40, 10], true).translate([-18, 0, 27])));
+const mush = soup(M.cylinder(30, 6, 6, 60).add(M.sphere(16, 60).translate([0, 0, 34])));
+const art = { w: 60, h: 20, data: Uint8Array.from({ length: 1200 }, (_, i) => { const x = i % 60, y = Math.floor(i / 60); return x > 3 && x < 56 && y > 3 && y < 16 && !(x > 20 && x < 40 && y > 7 && y < 12) ? 255 : 0; }) };
+await run('Wanne', owl, { mode: 'tray', fused: true, outline: 'rect' }, { walls: 1, check: has('wanne', 'silikon') });
+await run('Mehrteilig 2', owl, { mode: 'multi', clear: true }, { walls: 2, check: r => has('silikon-1', 'silikon-2', 'platzhalter-2')(r) });
+await run('Mehrteilig 4 mit Stützkasten', owl, { mode: 'multi', planes: two, frame: true, gap: 12 }, { walls: 4, check: has('silikon-4', 'platzhalter-4', 'stuetzkasten') });
+await run('Becher mit Kern', cup, { core: true }, { walls: 2, check: has('kern') });
+await run('Becher ohne Kern braucht mehr', cup, {}, { check: r => r.stats.silicone < 100000 && 'zu wenig' });
+await run('Direktform Becher mit Kern', cup, { mode: 'direct', core: true }, { walls: 2, check: has('kern') });
+await run('Kein Hohlraum für Kern', owl, { core: true }, { check: r => !r.warn.length && 'keine Warnung' });
+await run('Haut', owl, { mode: 'skin' }, { walls: 2, check: r => has('kern', 'haut')(r) || (Math.abs(r.stats.cast / 12000 / 3 - 1) > 0.35 && `Hautvolumen ${r.stats.cast}`) });
+await run('Gipsform', owl, { mode: 'slip', gap: 20, clear: true }, { walls: 2, check: has('gipshaelfte-1') });
+await run('Gipsform Becher', cup, { mode: 'slip', gap: 20, shrink: 6, planes: [{ angle: 40, offset: 0 }] }, { walls: 2, check: r => { const o = r.parts.find(p => p.id === 'modell').size[2]; return Math.abs(o - 50 / 0.94) > 0.1 && 'Schwindung ' + o; } });
+await run('Halterung', owl, { mode: 'fixture', outline: 'rect' }, { walls: 1 });
+await run('Schutzbox', owl, { mode: 'protect', clearance: 1.5, wall: 4 }, { walls: 1, check: has('unterteil', 'oberteil') });
+await run('Pilz, Hinterschnitt entfernt', mush, { mode: 'direct', clear: true, planes: [{ angle: 0, offset: 0 }] }, { walls: 2, check: r => r.stats.undercut > 0.01 && 'Hinterschnitt ' + r.stats.undercut });
+await run('Luftfalle mit Stütze', table, { pillars: true }, { check: r => r.stats.traps !== 1 && 'Fallen: ' + r.stats.traps });
+await run('Luftfalle Kauz', owl, { pillars: true });
+await run('Direktform Tisch entlüftet', table, { mode: 'direct', pour: 'top' }, { walls: 2 });
+await run('Pflanzgefäß', owl, { planter: true, planterCut: 80 }, { check: r => r.stats.cast > 65000 && 'nicht ausgehöhlt ' + r.stats.cast });
+await run('Ausgehöhlt', owl, { hollow: true, core: false }, { check: r => (r.stats.cast > 50000 && 'nicht hohl ' + r.stats.cast) || (Math.abs(r.stats.silicone - 225300) > 1500 && 'Silikon im Inneren ' + r.stats.silicone) });
+await run('Sockel, Abdichtung, Anguss', owl, { plinth: true, seal: 2, sprue: true }, { check: r => { const h = r.parts.find(p => p.id === 'modell').size[2]; return h < 85 && 'Höhe ' + h; } });
+await run('Haltestifte, Leiste, schmale Platte', owl, { baseKeys: true, lock: 'bar', wings: false }, { walls: 2 });
+await run('Raster 3×2', soup(M.cylinder(12, 8, 6, 40)), { nx: 3, ny: 2, mode: 'tray', fused: true, gap: 6 }, { walls: 1, check: r => Math.abs(r.stats.cast / 6 - 1850) > 60 && 'Volumen ' + r.stats.cast });
+await run('Eigene Rippen, waagerecht', owl, { channels: 'custom', ribsH: true }, { walls: 2 });
+for (const textOn of ['wall', 'base', 'model']) for (const textRaised of [true, false]) await run(`Text ${textOn} ${textRaised ? 'erhaben' : 'vertieft'}`, owl, { art, textOn, textRaised, textW: 30 }, { walls: 2 });
+await run('Text Schale', owl, { art, mode: 'shell', textW: 30 }, { walls: 2 });
+await run('Netz immer neu aufbauen', owl, { safe: true, simplify: 0.05 }, { walls: 2, repaired: true });
 const b = bestPlane(owl), slant = bestPlane(soup(W.Manifold.cylinder(30, 10, 10, 60).scale([2, 0.5, 1]).rotate([0, 0, 30])));
 console.log('beste Ebene Kauz', b, 'Ellipse', slant);
 process.exit(bad ? 1 : 0);
