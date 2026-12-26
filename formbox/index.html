@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Formbox</title>
+<meta name="claude:search" content="Formbox ist ein Generator für 3D-druckbare Gießformen. Man lädt ein STL-, OBJ- oder 3MF-Modell, stellt Wandabstand, Trennebenen, Flansche, Trichter und Klammern ein und lädt die fertigen Teile als STL herunter. Links eine 3D-Ansicht auf rosa Grund, rechts die Einstellungen und ein Silikonrechner. Auch: mold box generator, Silikonform-Generator, ähnlich Moldboxer.">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<main>
+  <section id="stage" aria-label="3D-Ansicht">
+    <canvas id="view"></canvas>
+    <header>
+      <h1>Formbox</h1>
+      <button id="open" class="solid">Modell öffnen</button>
+      <input id="file" type="file" accept=".stl,.obj,.3mf" hidden>
+      <button id="sample">Beispiel</button>
+      <p id="status" role="status">Beispiel wird geladen …</p>
+    </header>
+    <div id="drop" hidden>Datei hier loslassen</div>
+    <div id="viewbar">
+      <label for="explode">Auseinanderziehen<input id="explode" type="range" min="0" max="100" value="45"></label>
+      <div id="show"></div>
+    </div>
+  </section>
+  <aside>
+    <div id="tabs" role="tablist"></div>
+    <div id="panel"></div>
+    <footer>
+      <div id="summary"></div>
+      <div class="row"><button id="zip" class="solid" disabled>Alle Teile laden (ZIP)</button><button id="undo" disabled>Rückgängig</button></div>
+    </footer>
+  </aside>
+</main>
+<noscript>Formbox braucht JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
