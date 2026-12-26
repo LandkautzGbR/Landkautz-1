@@ -302,9 +302,12 @@ function prepare(W, model, S, warn, progress) {
     const g = vox(3), core = iso(W, g, signed(g, g.s), S.hollowWall);
     if (core.isEmpty() || core.volume() < 50) warn.push('Das Modell ist zu dünn zum Aushöhlen.');
     else {
-      const q = core.boundingBox(), sl = core.slice(q.min[2] + 0.6);
+      const q = core.boundingBox(), low = q.min[2] + 0.6; let sl = core.slice(low);
+      // Öffnung überall innerhalb der Wand halten, auch wenn das Modell nach unten schmaler wird
+      for (let k = 0; k <= 4; k++) sl = sl.intersect(model.slice(Math.max(0.05, low * k / 4)).offset(-S.hollowWall * 0.8, 'Round', 2, 32));
       model = model.subtract(core);
-      if (S.hollowOpen) model = model.subtract(sl.extrude(q.min[2] + 1.7).translate([0, 0, -1]));
+      if (sl.isEmpty()) warn.push('Unten ist kein Platz für eine Öffnung, der Hohlraum bleibt geschlossen.');
+      else if (S.hollowOpen) model = model.subtract(sl.extrude(q.min[2] + 1.7).translate([0, 0, -1]));
       else { const c = sl.decompose().sort((a, b) => b.area() - a.area())[0].bounds(); model = model.subtract(M.cylinder(q.min[2] + 3, 2, 2, 32).translate([(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2, -1])); }
     }
   }
