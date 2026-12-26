@@ -19,7 +19,7 @@ async function run(name, pos, s, want = {}) {
   if (want.repaired !== undefined && r.repaired !== want.repaired) err.push('repaired=' + r.repaired);
   if (want.check) { const e = want.check(r); if (e) err.push(e); }
   if (err.length) bad++;
-  console.log(err.length ? 'FEHLER' : 'ok    ', name, `${ms} ms, Silikon ${(r.stats.silicone / 1000).toFixed(1)} ml, Guss ${(r.stats.cast / 1000).toFixed(1)} ml`, r.warn.join(' | '), err.join('; '));
+  console.log(err.length ? 'FEHLER' : 'ok    ', name, `${ms} ms, ${r.stats.screws} Schrauben, Silikon ${(r.stats.silicone / 1000).toFixed(1)} ml, Guss ${(r.stats.cast / 1000).toFixed(1)} ml`, r.warn.join(' | '), err.join('; '));
   return r;
 }
 const owl = await sampleOwl();
@@ -73,6 +73,23 @@ await run('Raster 3×2', soup(M.cylinder(12, 8, 6, 40)), { nx: 3, ny: 2, mode: '
 await run('Eigene Rippen, waagerecht', owl, { channels: 'custom', ribsH: true }, { walls: 2 });
 for (const textOn of ['wall', 'base', 'model']) for (const textRaised of [true, false]) await run(`Text ${textOn} ${textRaised ? 'erhaben' : 'vertieft'}`, owl, { art, textOn, textRaised, textW: 30 }, { walls: 2 });
 await run('Text Schale', owl, { art, mode: 'shell', textW: 30 }, { walls: 2 });
+const lie = [{ angle: 0, offset: 0, tilt: 90 }], slope = [{ angle: 30, offset: 2, tilt: 25 }];
+for (const lock of ['pin', 'bar']) {
+  await run(`Schale offen ${lock}`, owl, { mode: 'shell', lock }, { walls: 2 });
+  await run(`Schale mit Trichter ${lock}`, owl, { mode: 'shell', lock, shellTop: 'funnel' }, { walls: 2 });
+  await run(`Direktform eng ${lock}`, owl, { mode: 'direct', outline: 'close', lock, gap: 6 }, { walls: 2 });
+  await run(`Direktform vierteilig ${lock}`, owl, { mode: 'direct', lock, planes: two }, { walls: 4 });
+  await run(`Kasten ${lock} vierteilig`, owl, { lock, planes: two }, { walls: 4 });
+}
+await run('Schale mit Rippen', owl, { mode: 'shell', gap: 5, shellRibs: true, ribD: 5, ribW: 6 }, { walls: 2 });
+await run('Direktform waagerecht geteilt', owl, { mode: 'direct', planes: lie, lock: 'bar' }, { walls: 2 });
+await run('Direktform schräg geteilt, eng', owl, { mode: 'direct', planes: slope, outline: 'close', clear: true }, { walls: 2, check: r => r.stats.undercut > 0.01 && 'Hinterschnitt ' + r.stats.undercut });
+await run('Direktform Kreuz senkrecht und waagerecht', owl, { mode: 'direct', planes: [...lie, { angle: 0, offset: 0 }] }, { walls: 4 });
+await run('Haut eng', owl, { mode: 'skin', outline: 'close' }, { walls: 2 });
+await run('Schutzbox senkrecht', owl, { mode: 'protect', protectDir: 'v', clearance: 1.5 }, { walls: 2 });
+const bowl = soup(M.cylinder(40, 18, 26, 80).subtract(M.cylinder(4, 13, 11, 80)));
+await run('Gipsform dreiteilig mit Fuß', bowl, { mode: 'slip', gap: 20, slipFoot: true }, { walls: 3, check: has('gipsfuss') });
+await run('Nach unten auffüllen', mush, { skirt: true }, { check: r => r.stats.cast < 30000 && 'nicht gefüllt ' + r.stats.cast });
 await run('Netz immer neu aufbauen', owl, { safe: true, simplify: 0.05 }, { walls: 2, repaired: true });
 const b = bestPlane(owl), slant = bestPlane(soup(W.Manifold.cylinder(30, 10, 10, 60).scale([2, 0.5, 1]).rotate([0, 0, 30])));
 console.log('beste Ebene Kauz', b, 'Ellipse', slant);

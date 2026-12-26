@@ -23,16 +23,16 @@ const BASE = {
 const MODES = {
   box: ['Gießkasten', 'Offener Kasten um das Modell. Silikon einfüllen, aushärten lassen, Wände abnehmen.'],
   tray: ['Wanne', 'Ein Teil mit fest gedrucktem Modell, für flache Rückseiten: Silikon hinein, fertig.'],
-  shell: ['Stützschale', 'Folgt dem Modell in alle Richtungen und braucht am wenigsten Silikon. Eingefüllt wird durch den Trichter.'],
+  shell: ['Stützschale', 'Folgt dem Modell in alle Richtungen und braucht am wenigsten Silikon.'],
   multi: ['Silikon mehrteilig', 'Silikonform aus mehreren Teilen mit Passmarken, für Modelle mit Hinterschnitten. Platzhalter halten beim Gießen den Raum der anderen Teile frei.'],
   direct: ['Direktform', 'Die gedruckten Teile sind selbst die Form, ohne Silikon.'],
   skin: ['Haut', 'Außenform und Kern für dünne, flexible Häute aus Latex oder Silikon, zum Beispiel Masken.'],
-  slip: ['Gipsform', 'Zwei Gießkästen, in denen eine Gipsform für Keramik-Schlickerguss entsteht.'],
+  slip: ['Gipsform', 'Gießkästen, in denen eine Gipsform für Keramik-Schlickerguss entsteht.'],
   fixture: ['Halterung', 'Passgenaue Aufnahme, die das Teil beim Bemalen, Löten oder Bedrucken hält.'],
   protect: ['Schutzbox', 'Zweiteilige Box in der Form des Modells für Versand und Lagerung.'],
 };
 const is = (...m) => m.includes(S.mode);
-const poured = () => is('box', 'tray', 'shell', 'multi'), planed = () => !is('tray', 'fixture', 'protect');
+const poured = () => is('box', 'tray', 'shell', 'multi'), planed = () => !is('tray', 'fixture') && !(is('protect') && S.protectDir === 'h'), tiltable = () => is('direct', 'skin') || (is('protect') && S.protectDir === 'v');
 const KEY = 'formbox-1';
 let S = structuredClone(BASE);
 try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && Array.isArray(o.planes)) for (const k in BASE) if (typeof o[k] === typeof BASE[k]) S[k] = o[k]; if (!MODES[S.mode]) S.mode = 'box'; } catch {}
@@ -184,8 +184,10 @@ function drawPlanes() {
   for (const m of guides.children) { m.geometry.dispose(); m.material.dispose(); } guides.clear(); paint = true;
   if (!placed) return; const w = Math.hypot(placed.size[0], placed.size[1]) + 2 * (S.gap + S.flange) + 10, h = placed.size[2] + 30;
   for (const p of planed() ? S.planes : []) {
-    const g = new THREE.PlaneGeometry(w, h).rotateX(Math.PI / 2).translate(0, p.offset, h / 2 - 8).rotateZ(p.angle * Math.PI / 180);
+    const tilt = tiltable() ? p.tilt || 0 : 0, m = new THREE.Matrix4().makeRotationZ(p.angle * Math.PI / 180).multiply(new THREE.Matrix4().makeRotationX(tilt * Math.PI / 180));
+    const mid = placed.size[2] / 2, g = new THREE.PlaneGeometry(w, h).rotateX(Math.PI / 2).translate(0, p.offset, 0).applyMatrix4(m).translate(0, 0, mid + (h / 2 - 8 - mid) * Math.cos(tilt * Math.PI / 180));
     guides.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xffffff })), new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })));
+    guides.children.at(-1).userData = { index: S.planes.indexOf(p), n: new THREE.Vector3(0, 1, 0).transformDirection(m) };
   }
 }
 let paint = true;
@@ -193,6 +195,23 @@ function size() { const { clientWidth: w, clientHeight: h } = $('stage'); render
 const ro = new ResizeObserver(size); ro.observe($('stage'));
 ctl.addEventListener('change', () => { paint = true; });
 renderer.setAnimationLoop(() => { ctl.update(); if (paint) { paint = false; renderer.render(scene, cam); } });
+
+// Trennebene mit der Maus entlang ihrer Normalen ziehen
+let drag = null;
+const rayAt = e => { const r = canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); return ray; };
+const along = (ray, o, n) => { const d = ray.direction, w = o.clone().sub(ray.origin), b = n.dot(d), q = 1 - b * b; return q < 0.02 ? null : (b * d.dot(w) - n.dot(w)) / q; };   // Punkt auf der Normalen, der dem Mausstrahl am nächsten liegt
+canvas.addEventListener('pointerdown', e => {
+  if (tab !== 'Teilung' || picking || !guides.visible || e.button) return;
+  const hit = rayAt(e).intersectObjects(guides.children.filter(m => m.isMesh))[0]; if (!hit) return;
+  const { index, n } = hit.object.userData, t0 = along(rayAt(e).ray, hit.point, n); if (t0 === null) return;
+  remember('drag' + e.timeStamp); drag = { index, n, o: hit.point, t0, from: S.planes[index].offset }; ctl.enabled = false; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'move';
+}, true);
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return; const t = along(rayAt(e).ray, drag.o, drag.n); if (t === null) return;
+  const v = Math.max(-100, Math.min(100, Math.round((drag.from + t - drag.t0) * 2) / 2)); if (v === S.planes[drag.index].offset) return;
+  S.planes = S.planes.map((p, i) => i === drag.index ? { ...p, offset: v } : p); drawPlanes(); const f = $('f-offset' + drag.index); if (f) { f.value = v; f.parentElement.querySelector('[type=range]').value = v; }
+});
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { if (!drag) return; drag = null; ctl.enabled = true; canvas.style.cursor = ''; save(); rebuild(0); });
 
 // Fläche anklicken → sie wird zur Standfläche
 let picking = false, down = null;
@@ -211,7 +230,7 @@ function num(key, label, min, max, step, unit = 'mm', hint = '', get = () => S[k
   const id = 'f-' + key, n = el('input', { type: 'number', id, min, max, step, value: get() }), r = el('input', { type: 'range', min, max, step, value: get() });
   r.setAttribute('aria-label', label);
   r.oninput = () => { n.value = r.value; put(+r.value); };
-  n.onchange = () => { const v = Math.min(max, Math.max(min, parseFloat(n.value.replace(',', '.')) || min)); n.value = r.value = v; put(v); };
+  n.onchange = () => { const x = parseFloat(n.value.replace(',', '.')), v = Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : get(); n.value = r.value = v; put(v); };
   return el('div', { className: 'f' }, el('label', { htmlFor: id, textContent: unit ? `${label} (${unit})` : label }), n, r, ...(hint ? [el('small', { textContent: hint })] : []));
 }
 function seg(key, label, opts) {
@@ -228,34 +247,36 @@ const btn = (t, fn, cls = '') => { const b = el('button', { type: 'button', text
 /* ---------- Reiter ---------- */
 const TABS = {
   Form() {
-    const box = is('box', 'tray', 'multi'), shell = is('shell'), direct = is('direct'), funnel = shell || is('skin') || (direct && S.pour === 'top');
+    const box = is('box', 'tray', 'multi'), shell = is('shell'), direct = is('direct'), funnel = (shell && S.shellTop === 'funnel') || is('skin') || (direct && S.pour === 'top');
     const modes = el('div', { className: 'modes', role: 'group' }); modes.setAttribute('aria-label', 'Verfahren');
     for (const k in MODES) { const b = btn(MODES[k][0], () => { fit = true; set('mode', k, true); }); b.setAttribute('aria-pressed', S.mode === k); modes.append(b); }
     return [
       sec('Art der Form', modes, hint(MODES[S.mode][1])),
-      sec('Maße', !is('shell', 'slip') && seg('outline', 'Grundriss', [['adaptive', 'Folgt dem Modell'], ['rect', 'Rechteck'], ['round', 'Rund']]),
+      sec('Maße', is('protect') && seg('protectDir', 'Teilung', [['h', 'Oben und unten'], ['v', 'Vorne und hinten']]), !is('shell', 'slip') && !(is('protect') && S.protectDir === 'v') && seg('outline', 'Außenform', [...(is('direct', 'skin') ? [['close', 'Eng am Modell']] : []), ['adaptive', is('direct', 'skin') ? 'Umriss' : 'Folgt dem Modell'], ['rect', 'Rechteck'], ['round', 'Rund']]),
         !is('protect') && num('gap', { direct: 'Wandstärke um das Modell', skin: 'Wandstärke um die Haut', slip: 'Gipsstärke', fixture: 'Rand um das Modell' }[S.mode] || 'Silikonstärke', is('direct', 'skin', 'fixture') ? 3 : 4, is('slip') ? 60 : 30, 0.5),
-        !is('shell', 'slip') && S.outline === 'adaptive' && num('smooth', 'Einbuchtungen glätten', 0, 60, 1),
+        !is('shell') && S.outline === 'adaptive' && num('smooth', 'Einbuchtungen glätten', 0, 60, 1),
         is('skin') && num('skin', 'Hautstärke', 1, 10, 0.5),
         is('fixture', 'protect') && num('clearance', 'Luft um das Modell', 0, 8, 0.1),
         is('fixture') && num('fixH', 'Tiefe der Aufnahme', 3, 150, 1),
-        is('protect') && num('splitZ', 'Höhe der Teilung', 10, 90, 1, '%'),
+        is('protect') && S.protectDir === 'h' && num('splitZ', 'Höhe der Teilung', 10, 90, 1, '%'),
         (poured() || is('slip', 'protect')) && num('wall', 'Wandstärke', 1.2, 8, 0.2, 'mm', is('protect') ? 'Mindestens 3 mm, damit der Falz Platz hat.' : ''),
-        is('slip') && num('spare', 'Höhe des Gießtrichters', 3, 60, 1), is('slip') && num('shrink', 'Schwindung der Keramik ausgleichen', 0, 20, 0.5, '%', 'Das Modell wird entsprechend größer.'),
-        is('fixture') && check('fixHoles', 'Platte mit Schraublöchern'), is('fixture') && check('fixGrip', 'Griffmulden an den Seiten'), is('protect') && check('bands', 'Rillen für Gummibänder')),
+        is('slip') && num('spare', 'Höhe des Gießtrichters', 3, 60, 1), is('slip') && num('shrink', 'Schwindung der Keramik ausgleichen', 0, 20, 0.5, '%', 'Das Modell wird entsprechend größer.'), is('slip') && check('slipFoot', 'Eigener Gipsteil für den Fuß'),
+        is('fixture') && check('fixHoles', 'Platte mit Schraublöchern'), is('fixture') && check('fixGrip', 'Griffmulden an den Seiten'), is('protect') && S.protectDir === 'h' && check('bands', 'Rillen für Gummibänder')),
       box && sec('Rippen und Kanäle', seg('channels', 'Rippen in der Wand', [['off', 'Keine'], ['grip', 'Halt'], ['balance', 'Mittel'], ['save', 'Sparen'], ['custom', 'Eigene']]),
         hint('Rippen halten die Silikonform später in Position und sparen Material.'),
         S.channels === 'custom' && num('ribW', 'Rippenbreite', 3, 30, 1), S.channels === 'custom' && num('ribD', 'Rippentiefe', 1, 15, 0.5), S.channels === 'custom' && num('ribGap', 'Abstand', 8, 80, 1),
         S.channels !== 'off' && check('ribsH', 'Auch waagerechte Rippen')),
+      shell && sec('Schale', seg('shellTop', 'Oben', [['open', 'Offene Kamine'], ['funnel', 'Trichter']]), S.shellTop === 'open' && hint('Kamine über den höchsten Stellen dienen als Einguss und Entlüftung. Im Silikon werden daraus Füße, auf denen die Form später steht.'),
+        flag('shellRibs', 'Versteifungsrippen im Silikon'), S.shellRibs && num('ribW', 'Rippenbreite', 3, 30, 1), S.shellRibs && num('ribD', 'Rippentiefe', 1, 15, 0.5), S.shellRibs && num('ribGap', 'Abstand', 10, 80, 1), S.shellRibs && hint('Mit Rippen reicht eine dünnere Silikonstärke, etwa 4 bis 6 mm.')),
       is('box', 'multi', 'direct') && sec('Kern für Gefäße', flag('core', 'Hohlraum mit Kern füllen'), S.core && !direct && num('coreGap', 'Silikon im Hohlraum', 20, 100, 5, '%', 'Anteil der Silikonstärke. Die Öffnung des Gefäßes muss nach oben zeigen.')),
       !direct && !is('slip') && sec('Grundplatte', num('base', 'Plattenstärke', 1.2, 10, 0.2),
         is('box', 'shell', 'multi') && flag('fused', 'Modell fest mit der Platte drucken'), is('box', 'shell', 'multi') && !S.fused && flag('baseKeys', 'Haltestifte für das lose Modell'), is('box', 'shell', 'multi') && !S.fused && S.baseKeys && num('keyD', 'Stiftdurchmesser', 3, 12, 0.5),
         is('box', 'multi') && check('wings', 'Platte auch unter den Flanschen'),
         poured() && num('seal', 'Spalten zur Platte abdichten bis', 0, 10, 0.5, 'mm', 'Füllt Lücken unter dem Modellrand, damit kein Silikon darunter läuft.')),
       poured() && sec('Zubehör', check('pillars', 'Luftfallen unter dem Modell mit Stützen schließen'), is('box', 'multi') && check('frame', 'Stützkasten für das spätere Gießen')),
-      (shell || is('direct', 'skin')) && sec('Einguss', direct && seg('pour', 'Öffnung', [['bottom', 'Unterseite offen'], ['top', 'Trichter oben']]),
+      (shell || is('direct', 'skin')) && sec('Einguss', shell && S.shellTop === 'open' && num('funnel', 'Weite der Kamine', 10, 50, 1), direct && seg('pour', 'Öffnung', [['bottom', 'Unterseite offen'], ['top', 'Trichter oben']]),
         funnel && num('funnel', 'Trichter-Durchmesser', 4, 30, 1), funnel && num('funnelX', 'Trichter seitlich verschieben', -80, 80, 1), funnel && num('funnelY', 'Trichter vor und zurück', -80, 80, 1),
-        check('vents', 'Entlüftung an Luftfallen')),
+        !(shell && S.shellTop === 'open') && check('vents', 'Entlüftung an Luftfallen')),
       sec('Genauigkeit', num('detail', 'Detailgrad', 60, 180, 10, '', 'Wirkt auf Schalen, Kerne, Häute und reparierte Modelle. Höher rechnet länger.'), num('simplify', 'Modell vereinfachen', 0, 0.5, 0.01, 'mm', 'Erlaubte Abweichung, hilft bei sehr großen Dateien.'), check('safe', 'Netz immer neu aufbauen'), btn('Alles zurücksetzen', () => { remember('reset'); S = structuredClone(BASE); save(); fit = true; panel(true); rebuild(); })),
     ];
   },
@@ -264,20 +285,20 @@ const TABS = {
     const one = is('slip'), cards = (one ? S.planes.slice(0, 1) : S.planes).map((p, i) => {
       const put = k => v => { remember('plane' + i + k); S.planes = S.planes.map((q, j) => j === i ? { ...q, [k]: v } : q); save(); rebuild(); };
       return el('div', { className: 'plane' }, el('h3', {}, `Ebene ${i + 1}`, btn('Entfernen', () => set('planes', S.planes.filter((_, j) => j !== i), true))),
-        num('angle' + i, 'Winkel', 0, 175, 1, '°', '', () => p.angle, put('angle')), num('offset' + i, 'Versatz', -100, 100, 0.5, 'mm', '', () => p.offset, put('offset')));
+        num('angle' + i, 'Drehung', 0, 180, 1, '°', '', () => p.angle, put('angle')), tiltable() && num('tilt' + i, 'Neigung', -90, 90, 1, '°', i ? '' : '0 steht senkrecht, 90 liegt waagerecht.', () => p.tilt || 0, put('tilt')), num('offset' + i, 'Versatz', -100, 100, 0.5, 'mm', '', () => p.offset, put('offset')));
     });
-    const add = btn('Ebene hinzufügen', () => { const a = S.planes.map(p => p.angle); let best = 0, d = -1; for (let x = 0; x < 180; x += 5) { const m = Math.min(...a.map(y => Math.min(Math.abs(x - y), 180 - Math.abs(x - y))), 90); if (m > d) { d = m; best = x; } } set('planes', [...S.planes, { angle: a.length ? best : 0, offset: 0 }], true); });
+    const add = btn('Ebene hinzufügen', () => { const a = S.planes.map(p => p.angle); let best = 0, d = -1; for (let x = 0; x < 180; x += 5) { const m = Math.min(...a.map(y => Math.min(Math.abs(x - y), 180 - Math.abs(x - y))), 90); if (m > d) { d = m; best = x; } } set('planes', [...S.planes, { angle: a.length ? best : 0, offset: 0, tilt: 0 }], true); });
     add.disabled = S.planes.length >= (one ? 1 : 6);
-    const auto = btn('Günstigste Ebene suchen', async () => { auto.disabled = true; status('Suche die Ebene mit den wenigsten Hinterschnitten …'); try { const b = await call('best'); set('planes', [{ angle: b.angle, offset: b.offset }], true); rebuild(0); } catch (e) { status(e.message, true); } auto.disabled = false; });
+    const auto = btn('Günstigste Ebene suchen', async () => { auto.disabled = true; status('Suche die Ebene mit den wenigsten Hinterschnitten …'); try { const b = await call('best'); set('planes', [{ angle: b.angle, offset: b.offset, tilt: 0 }], true); rebuild(0); } catch (e) { status(e.message, true); } auto.disabled = false; });
     const u = result && result.stats.undercut;
     return [
-      sec('Trennebenen', ...cards, el('div', { className: 'row' }, add, is('direct', 'skin', 'slip', 'multi') && S.planes.length < 2 ? auto : ''),
+      sec('Trennebenen', hint('Ebenen lassen sich in der 3D-Ansicht mit der Maus verschieben.'), ...cards, el('div', { className: 'row' }, add, is('direct', 'skin', 'slip', 'multi') && S.planes.length < 2 ? auto : ''),
         is('direct', 'skin', 'slip', 'multi') && S.planes.length === 1 && check('clear', 'Hinterschnitte automatisch entfernen'),
         u != null && el('p', { className: u > 0.03 ? 'warn' : 'hint', style: 'margin-top:12px', textContent: `Hinterschnitte: ${nf(u * 100)} % des Volumens. ` + (u > 0.03 ? 'Das Gussteil kann klemmen. Andere Ebene wählen, Hinterschnitte entfernen oder mit Silikon arbeiten.' : 'Das Gussteil sollte sich lösen lassen.') })),
       !one && sec('Verschluss', seg('clamp', 'Teile verbinden mit', [['screw', 'Schrauben'], ['clip', 'Klammern'], ['none', 'Nichts']]),
-        S.clamp === 'clip' && is('shell') && el('p', { className: 'warn', textContent: 'Die Flansche der Stützschale sind gebogen, gedruckte Klammern passen dort nicht. Nimm Schrauben oder Foldback-Klammern.' }),
+        S.clamp === 'clip' && (is('shell') || (is('direct', 'skin') && (S.outline === 'close' || S.planes.some(p => p.tilt))) || is('protect')) && el('p', { className: 'warn', textContent: 'Die Flansche sind hier gebogen oder liegen schräg, gedruckte Klammern passen dort nicht. Nimm Schrauben oder Foldback-Klammern.' }),
         S.clamp === 'screw' && num('screw', 'Schraubenloch', 2.4, 8, 0.1, 'mm', '3,4 passt für M3, 4,4 für M4, 5,5 für M5.'),
-        num('spacing', 'Abstand der Schrauben oder Klammern', 20, 100, 5), num('flange', 'Flanschbreite', 8, 25, 1), num('flangeT', 'Flanschstärke je Teil', 4, 8, 0.5), seg('lock', 'Ausrichtung im Flansch', [['pin', 'Zapfen'], ['bar', 'Leiste'], ['none', 'Keine']]), S.lock !== 'none' && num('lockW', S.lock === 'bar' ? 'Breite der Leiste' : 'Durchmesser der Zapfen', 2, 8, 0.5), S.lock !== 'none' && num('lockD', 'Tiefe', 1, 6, 0.5), num('tol', 'Spiel für Passungen', 0, 0.6, 0.05)),
+        num('spacing', 'Abstand der Schrauben oder Klammern', 20, 100, 5), num('flange', 'Flanschbreite', 8, 25, 1), num('flangeT', 'Flanschstärke je Teil', 4, 8, 0.5), seg('lock', 'Ausrichtung im Flansch', [['pin', 'Zapfen'], ['bar', 'Dichtleiste'], ['none', 'Keine']]), S.lock === 'bar' && hint('Läuft um die ganze Form und hält dünnflüssiges Material zurück.'), S.lock === 'pin' && num('pinGap', 'Abstand der Zapfen', 10, 60, 1), S.lock !== 'none' && num('lockW', S.lock === 'bar' ? 'Breite der Leiste' : 'Durchmesser der Zapfen', 2, 8, 0.5), S.lock !== 'none' && num('lockD', 'Tiefe', 1, 6, 0.5), num('tol', 'Spiel für Passungen', 0, 0.6, 0.05), check('pry', 'Schlitze zum Aufhebeln')),
       one && sec('Passung', num('tol', 'Spiel der Passmarken', 0, 0.6, 0.05)),
     ];
   },
@@ -290,6 +311,7 @@ const TABS = {
       sec('Ausrichtung', hint('Die Unterseite steht auf der Platte und wird später die Gießöffnung der Silikonform.'), el('div', { className: 'row' }, btn('Fläche wählen', () => pick(true)), rot('X', 'X 90°'), rot('Y', 'Y 90°'), rot('Z', 'Z 90°'))),
       sec('Mehrere auf einmal', num('nx', 'Spalten', 1, 6, 1, ''), num('ny', 'Reihen', 1, 6, 1, ''), S.nx * S.ny > 1 && num('pitch', 'Abstand', 1, 40, 1)),
       sec('Modell umbauen',
+        check('skirt', 'Unter dem Modell bis zur Platte auffüllen'), hint('Für Masken, Reliefs und Modelle, die nicht flach stehen.'),
         flag('hollow', 'Aushöhlen'), S.hollow && num('hollowWall', 'Verbleibende Wand', 1, 15, 0.5), S.hollow && check('hollowOpen', 'Unten offen'),
         flag('planter', 'Zum Pflanzgefäß machen'), S.planter && num('planterCut', 'Oben abschneiden bei', 20, 100, 1, '%'), S.planter && num('planterWall', 'Wand und Boden', 2, 15, 0.5), S.planter && num('drain', 'Abflussloch', 0, 25, 1),
         flag('plinth', 'Sockel anfügen'), S.plinth && num('plinthH', 'Höhe', 1, 40, 0.5), S.plinth && num('plinthGrow', 'Überstand unten', 0, 25, 0.5), S.plinth && num('plinthAngle', 'Neigung der Flanke', 30, 90, 1, '°'),
@@ -326,13 +348,13 @@ const TABS = {
     const fix = 'Teile drucken: Wände aufrecht, Platte flach. 3 Wandlinien machen den Kasten dicht.';
     const how = { box: [fix, 'Modell auf der Platte gegen Auftrieb fixieren, falls es nicht mitgedruckt ist. Trennmittel auftragen.', 'Wände auf das Podest setzen und verschließen.' + (S.core ? ' Silikon halb einfüllen, dann den Kern einsetzen und auffüllen.' : ' Silikon langsam an einer Ecke bis zur Rille einfüllen.'), 'Nach dem Aushärten Wände abnehmen, Modell herausziehen, bei Bedarf die Silikonform seitlich einschneiden.', ...(S.frame ? ['Zum Gießen die Silikonform umgedreht in den Stützkasten setzen.'] : [])],
       tray: ['Wanne mit dem Boden nach unten drucken, 3 Wandlinien.', 'Trennmittel auftragen und Silikon bis zur Rille einfüllen.', 'Silikonform herausziehen, umdrehen und direkt hineingießen.'],
-      shell: ['Schalen mit der Flanschfläche nach unten oder mit Stützen drucken.', 'Modell auf der Platte fixieren, Trennmittel auftragen, Schale verschrauben.', 'Silikon durch den Trichter füllen, bis es an den Entlüftungen steht. Löcher dann mit Knete schließen.', 'Die Schale beim späteren Gießen als Stütze um die Silikonform setzen.'],
+      shell: [S.shellTop === 'open' ? 'Schalen aufrecht oder mit der Flanschfläche nach unten drucken.' : 'Schalen mit der Flanschfläche nach unten oder mit Stützen drucken.', 'Modell auf der Platte fixieren, Trennmittel auftragen, Schale verschrauben.', S.shellTop === 'open' ? 'Silikon in einen Kamin gießen, bis es in allen Kaminen gleich hoch steht.' : 'Silikon durch den Trichter füllen, bis es an den Entlüftungen steht. Löcher dann mit Knete schließen.', 'Die Schale beim späteren Gießen als Stütze um die Silikonform setzen.'],
       multi: [fix, 'Modell und alle Platzhalter einsetzen, Trennmittel auftragen, Kasten schließen. Der freie Raum gehört zu Silikonteil 1.', 'Silikonteil 1 gießen und aushärten lassen. Danach Platzhalter 2 entnehmen, das Silikon dort gut mit Trennmittel einstreichen und Teil 2 gießen.', 'Bei weiteren Teilen genauso fortfahren. Ohne Trennmittel verbinden sich die Silikonteile untrennbar.'],
       direct: ['Mit feiner Schicht drucken, die Trennfläche nach oben. TPU löst leichter als PLA.', 'Trennmittel auftragen und Teile verschließen.' + (S.core ? ' Kern von oben einsetzen.' : ''), S.pour === 'bottom' ? 'Form auf den Kopf stellen und durch die offene Unterseite füllen.' : 'Durch den Trichter füllen, bis Material an den Entlüftungen steht.', 'Heiße Massen nur mit passendem Filament. Für Lebensmittel sind gedruckte Formen nicht geeignet.'],
       skin: ['Kern und Außenform mit feiner Schicht drucken. Wer glatte Häute will, schleift und lackiert.', 'Trennmittel auf beide Seiten, Außenform in den Rand der Platte setzen und verschließen.', 'Material durch den Trichter füllen, bis es an den Entlüftungen steht.', 'Außenform abnehmen und die Haut vom Kern abziehen.'],
       slip: ['Beide Gießkästen mit dem Boden nach unten drucken. Oberfläche glätten, sie zeichnet sich im Gips ab.', 'Trennmittel (zum Beispiel Schmierseife) auftragen und Gipsbrei bis zur Kante einfüllen.', 'Gipshälften entnehmen und vollständig trocknen lassen, dann mit Gummibändern zusammenhalten.', 'Schlicker einfüllen, nach dem Ansaugen ausgießen, den Rand im Trichter abschneiden.', 'Für große Serien die Gipshälften drucken und selbst in Silikon abformen: als Modell öffnen, Verfahren Wanne.'],
       fixture: ['Halterung mit der Platte nach unten drucken.', 'Klemmt das Teil, die Luft um das Modell vergrößern.'],
-      protect: ['Unterteil mit der Öffnung nach oben drucken, Oberteil umdrehen.', 'Beide Teile greifen mit einem Falz ineinander. Gummibänder in den Rillen halten die Box zu.'] }[S.mode];
+      protect: ['Unterteil mit der Öffnung nach oben drucken, Oberteil umdrehen.', S.protectDir === 'h' ? 'Beide Teile greifen mit einem Falz ineinander. Gummibänder in den Rillen halten die Box zu.' : 'Hälften um das Teil legen und verschließen.'] }[S.mode];
     return [
       sec('Druckteile', ...list.map(p => {
         const big = [...p.size].sort((a, b) => b - a)[1] > S.bed || p.size[2] > S.bed;
