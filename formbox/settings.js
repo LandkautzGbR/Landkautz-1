@@ -10,7 +10,7 @@ export const DEFAULTS = {
   shellTop: 'open', shellRibs: false, skirt: false, slipFoot: false, protectDir: 'h',
   core: false, coreGap: 70, clear: false,
   funnel: 14, funnelX: 0, funnelY: 0, vents: true, pour: 'bottom',
-  skin: 3, spare: 15, shrink: 0, clearance: 0.4, fixH: 20, fixHoles: true, fixGrip: true, splitZ: 50, bands: true,
+  roto: false, rotoWall: 4, skin: 3, spare: 15, shrink: 0, clearance: 0.4, fixH: 20, fixHoles: true, fixGrip: true, splitZ: 50, bands: true,
   planter: false, planterCut: 90, planterWall: 4, drain: 8, hollow: false, hollowWall: 3, hollowOpen: true,
   plinth: false, plinthH: 5, plinthGrow: 3, plinthAngle: 60, seal: 0, sprue: false, sprueD: 8, sprueH: 15, nx: 1, ny: 1, pitch: 8,
   art: null, textOn: 'wall', textW: 40, textZ: 30, textAngle: 0, textDepth: 0.8, textRaised: true,

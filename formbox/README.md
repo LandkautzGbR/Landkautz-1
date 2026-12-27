@@ -16,7 +16,7 @@ Zum Veröffentlichen den Ordner auf einen beliebigen statischen Webspace legen (
 | --- | --- |
 | Gießkasten | Offener Kasten um das Modell mit Grundplatte, auf Wunsch mit Kern für Gefäße |
 | Wanne | Ein Teil mit fest gedrucktem Modell |
-| Stützschale | Folgt dem Modell in 3D, mit Trichter und Entlüftung |
+| Stützschale | Folgt dem Modell in 3D, mit offenen Kaminen oder Trichter, auf Wunsch mit Versteifungsrippen |
 | Silikon mehrteilig | Kasten, Grundplatte und druckbare Platzhalter, mit Passmarken im Silikon |
 | Direktform | Druckteile sind selbst die Form; Hinterschnitte lassen sich automatisch entfernen |
 | Haut | Außenform und Kern für dünne Häute (Masken) |
@@ -24,9 +24,9 @@ Zum Veröffentlichen den Ordner auf einen beliebigen statischen Webspace legen (
 | Halterung | Aufnahme zum Bemalen, Löten, Bedrucken |
 | Schutzbox | Zweiteilige Box mit Falz und Rillen für Gummibänder |
 
-Dazu: bis zu 6 Trennebenen, Zapfen oder Leisten, Schrauben oder gedruckte Klammern, Rippen (auch eigene und waagerechte),
+Dazu: bis zu 6 Trennebenen, Zapfen oder umlaufende Dichtleiste entlang der Kontur, Schrauben oder gedruckte Klammern, Rippen (auch eigene und waagerechte),
 Stützen gegen Luftfallen, Abdichtung zur Platte, Haltestifte, Stützkasten, Text und Logo, Raster, Aushöhlen, Pflanzgefäß,
-Sockel, Angussstange, Rechner. Import: STL, OBJ, 3MF, PLY, GLB. Export: STL je Teil oder alles als ZIP.
+Sockel, Angussstange, Auffüllen nach unten, Rechner (auch für Rotationsguss). Import: STL, OBJ, 3MF, PLY, GLB. Export: STL je Teil oder alles als ZIP.
 
 ## Aufbau
 
@@ -42,6 +42,6 @@ Einzelne Fälle: `NUR=Haut node test/geometry.test.js`, mit `V=1` samt Maßen al
 ## Grenzen
 
 - Maße und Passungen sind gerechnet, noch nicht im Probedruck geprüft.
-- Trennebenen stehen immer senkrecht und sind eben.
-- Gipsformen sind zweiteilig; Hinterschnitte entfernt das Programm nur bei genau einer Trennebene.
+- Trennebenen sind eben. Neigen lassen sie sich bei Direktform, Haut und senkrecht geteilter Schutzbox. Gebogene Trennflächen gibt es nicht.
+- Gipsformen haben zwei Hälften, auf Wunsch dazu einen Fuß; Hinterschnitte entfernt das Programm nur bei genau einer Trennebene.
 - Schalen, Kerne und Häute entstehen auf einem Voxelgitter: der Detailgrad bestimmt, wie fein sie dem Modell folgen.

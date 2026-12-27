@@ -398,7 +398,7 @@ export async function generate(pos0, settings, progress = () => {}) {
     } else warn.push('Hinterschnitte lassen sich nur mit genau einer Trennebene automatisch entfernen.');
   }
   if (model.isEmpty()) throw new Error('Nach den Änderungen bleibt vom Modell nichts übrig. Bitte die Werkzeuge im Reiter Modell prüfen.');
-  let pos = soup(model); const bb = bounds(pos), top = bb.max[2], castVol = model.volume(); let t = S.gap;
+  let pos = soup(model); const bb = bounds(pos), top = bb.max[2]; let castVol = model.volume(), t = S.gap;
   const grid = pad => voxelize(pos, bb, pad, S.detail);
 
   const at = (p, u, z) => [p.u[0] * u + p.n[0] * p.c, p.u[1] * u + p.n[1] * p.c, z];
@@ -413,6 +413,10 @@ export async function generate(pos0, settings, progress = () => {}) {
   // Silikon kommt nur dorthin, wo es von oben hineinläuft: das Innere hohler Modelle bleibt leer
   const reach = m => { const l = m.decompose(), k = l.filter(b => b.volume() < 0 || b.boundingBox().max[2] > fillZ - 0.1); return k.length && k.length < l.length ? M.compose(k) : m; };
   const round = c => CS.ofPolygons(c.toPolygons().filter(p => area(p) > 0));   // Umriss ohne Löcher
+  if (S.roto && !['skin', 'slip', 'fixture', 'protect'].includes(mode)) {   // Rotationsguss: nur die Wandschicht zählt als Material
+    const gr = voxelize(pos, bb, 2, Math.max(S.detail, 100)), f = signed(gr, gr.s); let n = 0; for (let i = 0; i < f.length; i++) if (f[i] > S.rotoWall) n++;
+    castVol = Math.max(0, castVol - n * gr.h ** 3);
+  }
   const finish = stats => ({ parts, warn, repaired, stats: { silicone: 0, cast: castVol, screws: 0, clamps: 0, undercut: null, traps: 0, height: top, ...stats } });
   const keySpots = (g, f, p, r, inside, max = 6) => {   // Passmarken: Punkte auf der Trennebene mit genug Material ringsum
     const d = sampler(g, f), R = Math.hypot(g.nx, g.ny) * g.h / 2, c = [], hi = top + t;
@@ -522,7 +526,10 @@ export async function generate(pos0, settings, progress = () => {}) {
     for (let i = kz * A; i < room.length; i++) room[i] = gg.s[i] ? 0 : 1;
     const l = pockets(gg, room, (c, z) => z === gg.nz - 1, 1).slice(0, 12); traps = l.length;
     if (l.length) {
-      pillars = M.union(l.map(q => { let i = q.i; while (i >= kz * A && room[i]) i -= A; const lo = i >= kz * A ? gg.oz + Math.floor(i / A) * gg.h - 1 : 0, r = Math.min(4, Math.max(1.5, Math.sqrt(q.area / Math.PI))); return M.cylinder(q.z + 2 * gg.h - lo, r, r, 32).translate([q.x, q.y, lo]); }));
+      pillars = M.union(l.map(q => { let i = q.i; while (i >= kz * A && room[i]) i -= A; const lo = i >= kz * A ? gg.oz + Math.floor(i / A) * gg.h - 1 : 0, r = Math.min(4, Math.max(1.5, Math.sqrt(q.area / Math.PI))); 
+        const H = q.z + 2 * gg.h - lo, rod = Math.max(1.5, r * 0.5), head = 2 * gg.h + 1.5;   // schlanker Stab, breiter Kopf mit 45°-Übergang
+        if (r - rod < 0.2 || H < head + r) return M.cylinder(H, r, r, 32).translate([q.x, q.y, lo]);
+        const c = r - rod; return M.union([M.cylinder(H - head - c + 0.01, rod, rod, 32), M.cylinder(c + 0.01, rod, r, 32).translate([0, 0, H - head - c]), M.cylinder(head, r, r, 32).translate([0, 0, H - head])]).translate([q.x, q.y, lo]); }));
       model = model.add(pillars); pos = soup(model);
       warn.push(`${l.length === 1 ? 'Eine Luftfalle' : l.length + ' Luftfallen'} unter dem Modell gefunden und mit Stützen verschlossen. Die Stützen am Abguss abschneiden.`);
     }
@@ -790,7 +797,7 @@ export async function generate(pos0, settings, progress = () => {}) {
     if (core) for (const l of keys) for (let i = l.length - 1; i >= 0; i--) if (!M.sphere(r + 1, 16).translate(l[i].q).intersect(core).isEmpty()) l.splice(i, 1);
     const sil = split(silicone, 1), shrink = in2.offset(-S.tol, 'Round', 2, 48).extrude(fillZ + 2);
     sil.forEach((q, n) => {
-      planes.forEach((p, i) => { for (const k of keys[i]) if (hits(q, k.q, i)) { const s = M.sphere(r, 40).scale([1, 1, 1]).translate(k.q); q.m = q.s[i] > 0 ? q.m.add(s.trimByPlane([-p.n[0], -p.n[1], 0], -p.c - 0.5)) : q.m.subtract(s); } });
+      planes.forEach((p, i) => { for (const k of keys[i]) if (hits(q, k.q, i)) { const s = M.cylinder(r * 0.9 + 0.5, r * 1.2, r * 0.8, 4).rotate([0, 0, 45]).translate([k.u, k.z, -0.5]).transform(p.fwd); q.m = q.s[i] > 0 ? q.m.add(s) : q.m.subtract(s); } });
       q.m = crumbs(q.m); siliconeParts.push(q.m.volume()); push('silikon-' + (n + 1), 'Silikonteil ' + (n + 1), 'silicone', q.m, dirOf(q.s).map(x => x * 0.5));
       if (n) { let h = q.m.intersect(shrink); if (clearFill) h = h.subtract(clearFill); push('platzhalter-' + (n + 1), 'Platzhalter für Silikonteil ' + (n + 1), 'filler', crumbs(h), dirOf(q.s).map(x => x * 0.5)); }
     });

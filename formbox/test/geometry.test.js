@@ -90,6 +90,8 @@ await run('Schutzbox senkrecht', owl, { mode: 'protect', protectDir: 'v', cleara
 const bowl = soup(M.cylinder(40, 18, 26, 80).subtract(M.cylinder(4, 13, 11, 80)));
 await run('Gipsform dreiteilig mit Fuß', bowl, { mode: 'slip', gap: 20, slipFoot: true }, { walls: 3, check: has('gipsfuss') });
 await run('Nach unten auffüllen', mush, { skirt: true }, { check: r => r.stats.cast < 30000 && 'nicht gefüllt ' + r.stats.cast });
+const ball = soup(M.sphere(20, 96).translate([0, 0, 20])), full = 4 / 3 * Math.PI * (20 ** 3 - 16 ** 3);
+await run('Rotationsguss Kugel, 4 mm Wand', ball, { mode: 'direct', roto: true, rotoWall: 4 }, { walls: 2, check: r => Math.abs(r.stats.cast / full - 1) > 0.05 && `Material ${r.stats.cast} statt ${full}` });
 await run('Netz immer neu aufbauen', owl, { safe: true, simplify: 0.05 }, { walls: 2, repaired: true });
 const b = bestPlane(owl), slant = bestPlane(soup(W.Manifold.cylinder(30, 10, 10, 60).scale([2, 0.5, 1]).rotate([0, 0, 30])));
 console.log('beste Ebene Kauz', b, 'Ellipse', slant);
